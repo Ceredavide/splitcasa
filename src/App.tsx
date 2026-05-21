@@ -70,6 +70,7 @@ type Expense = {
   expense_date: string;
   created_by: string;
   created_at: string;
+  receipt_path: string | null;
   expense_splits: ExpenseSplit[];
 };
 
@@ -390,7 +391,7 @@ function HouseShell({
     const { data, error } = await supabase
       .from("expenses")
       .select(
-        "id, apartment_id, paid_by, title, amount, category, expense_date, created_by, created_at, expense_splits(user_id, share_amount)",
+        "id, apartment_id, paid_by, title, amount, category, expense_date, created_by, created_at, receipt_path, expense_splits(user_id, share_amount)",
       )
       .gte("expense_date", startOfMonthIso())
       .lte("expense_date", endOfMonthIso())
@@ -839,28 +840,54 @@ function ExpenseCard({
           <span className="expense-dot">·</span>
           <span>{formatExpenseDate(expense.expense_date)}</span>
         </div>
-        {canModify ? (
-          <div className="card-actions">
-            <button
-              className="link-button"
-              onClick={() => onEdit(expense)}
-              type="button"
-            >
-              Modifica
-            </button>
-            <span className="expense-dot">·</span>
-            <button
-              className="link-button danger"
-              onClick={() => void handleDelete()}
-              type="button"
-            >
-              Elimina
-            </button>
-          </div>
-        ) : null}
+        <div className="card-actions">
+          {expense.receipt_path ? (
+            <>
+              <button
+                className="link-button"
+                onClick={() => void openReceipt(expense.receipt_path!)}
+                type="button"
+              >
+                Vedi ricevuta
+              </button>
+              {canModify ? <span className="expense-dot">·</span> : null}
+            </>
+          ) : null}
+          {canModify ? (
+            <>
+              <button
+                className="link-button"
+                onClick={() => onEdit(expense)}
+                type="button"
+              >
+                Modifica
+              </button>
+              <span className="expense-dot">·</span>
+              <button
+                className="link-button danger"
+                onClick={() => void handleDelete()}
+                type="button"
+              >
+                Elimina
+              </button>
+            </>
+          ) : null}
+        </div>
       </div>
     </article>
   );
+}
+
+async function openReceipt(path: string) {
+  if (!supabase) return;
+  const { data, error } = await supabase.storage
+    .from("receipts")
+    .createSignedUrl(path, 60);
+  if (error || !data?.signedUrl) {
+    window.alert("Non sono riuscito ad aprire la ricevuta. Riprova.");
+    return;
+  }
+  window.open(data.signedUrl, "_blank", "noopener");
 }
 
 function AddExpenseSheet({
@@ -919,6 +946,12 @@ function AddExpenseSheet({
       return init;
     },
   );
+
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [existingReceiptPath, setExistingReceiptPath] = useState<string | null>(
+    editing?.receipt_path ?? null,
+  );
+  const [clearReceipt, setClearReceipt] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1009,6 +1042,26 @@ function AddExpenseSheet({
     }
 
     setIsSubmitting(true);
+
+    let receiptPath: string | null = null;
+    if (receiptFile) {
+      const ext = receiptFile.name.split(".").pop()?.toLowerCase() || "bin";
+      const safeExt = ext.replace(/[^a-z0-9]/g, "").slice(0, 5) || "bin";
+      const path = `${apartment.id}/${crypto.randomUUID()}.${safeExt}`;
+      const { error: uploadError } = await supabase.storage
+        .from("receipts")
+        .upload(path, receiptFile, {
+          contentType: receiptFile.type || undefined,
+          upsert: false,
+        });
+      if (uploadError) {
+        setIsSubmitting(false);
+        setError(`Caricamento ricevuta fallito: ${uploadError.message}`);
+        return;
+      }
+      receiptPath = path;
+    }
+
     const { error: rpcError } = isEdit
       ? await supabase.rpc("update_expense", {
           p_id: editing!.id,
@@ -1018,6 +1071,8 @@ function AddExpenseSheet({
           p_expense_date: expenseDate,
           p_paid_by: paidBy,
           p_splits: splitsPayload,
+          p_receipt_path: receiptPath,
+          p_clear_receipt: clearReceipt && !receiptPath,
         })
       : await supabase.rpc("create_expense", {
           p_title: trimmedTitle,
@@ -1026,6 +1081,7 @@ function AddExpenseSheet({
           p_expense_date: expenseDate,
           p_paid_by: paidBy,
           p_splits: splitsPayload,
+          p_receipt_path: receiptPath,
         });
     setIsSubmitting(false);
 
@@ -1123,6 +1179,56 @@ function AddExpenseSheet({
               ))}
             </select>
           </label>
+
+          <div className="receipt-field">
+            <span className="receipt-label">Foto ricevuta (opzionale)</span>
+            {existingReceiptPath && !receiptFile && !clearReceipt ? (
+              <div className="receipt-existing">
+                <span>Ricevuta gia caricata.</span>
+                <button
+                  className="link-button danger"
+                  onClick={() => {
+                    setClearReceipt(true);
+                    setExistingReceiptPath(null);
+                  }}
+                  type="button"
+                >
+                  Rimuovi
+                </button>
+              </div>
+            ) : (
+              <input
+                accept="image/*,application/pdf"
+                onChange={(event) => {
+                  const file = event.target.files?.[0] ?? null;
+                  setReceiptFile(file);
+                  if (file) setClearReceipt(false);
+                }}
+                type="file"
+              />
+            )}
+            {receiptFile ? (
+              <p className="form-message" style={{ marginTop: 6 }}>
+                File scelto: {receiptFile.name} (
+                {Math.round(receiptFile.size / 1024)} KB)
+              </p>
+            ) : null}
+            {clearReceipt && !receiptFile ? (
+              <p className="form-message" style={{ marginTop: 6 }}>
+                La ricevuta verra rimossa al salvataggio.{" "}
+                <button
+                  className="link-button"
+                  onClick={() => {
+                    setClearReceipt(false);
+                    setExistingReceiptPath(editing?.receipt_path ?? null);
+                  }}
+                  type="button"
+                >
+                  Annulla
+                </button>
+              </p>
+            ) : null}
+          </div>
 
           <div className="split-block">
             <div className="auth-switch split-toggle" aria-label="Tipo di divisione">

@@ -830,3 +830,35 @@ h1 {
 .split-summary strong {
   font-size: 16px;
 }
+
+/* Receipt field */
+.receipt-field {
+  display: grid;
+  gap: 8px;
+}
+
+.receipt-label {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.receipt-existing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 14px;
+}
+
+.receipt-field input[type="file"] {
+  border: 1px dashed rgba(215, 235, 224, 0.22);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+  padding: 12px 14px;
+}
