@@ -115,7 +115,7 @@ The app stores personal data such as names, emails, expense descriptions, amount
 - **Who sees what:** only the 4 roommates in the apartment can see the apartment's expenses, receipts, reimbursements, and balances.
 - **Roles:** one house responsible can invite roommates, manage apartment members, and close months. Other roommates can add expenses, attach receipts, record reimbursements, and view balances.
 - **Sensitive data categories:** personal data, expense amounts, purchase descriptions, and receipt photos. The app does not store payment card details, health data, government documents, or real payment instructions.
-- **External services and credentials:** the app will need a real online backend for accounts, shared data, and receipt photo storage. Email invitations may require an email service or backend email feature.
+- **External services and credentials:** the app uses a dedicated Supabase project named SplitCasa for accounts, shared data, and receipt photo storage. Email invitations may require an email service or backend email feature.
 - **Destructive actions:** closing a month and removing members or expenses should require confirmation. Closed months should not be changed accidentally.
 
 ## 10. Quality bar
@@ -152,10 +152,10 @@ A persistent, growing list. The agent adds a row every time a slice touches sens
 
 ## 13. Open questions
 
-- Which backend service will store accounts, data, and receipt photos?
 - Which hosting setup will be used when the app is ready to publish?
 
 ## 14. Change log
 
+- 2026-05-21 - created dedicated Supabase project for SplitCasa.
 - 2026-05-21 - approved dark mode, tab bar, and multi-page visual direction.
 - 2026-05-21 - first confirmed specification.

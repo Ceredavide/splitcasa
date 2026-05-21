@@ -9,7 +9,7 @@ SplitCasa needs personal accounts, apartment-only access, shared expense data, r
 
 ## Decision
 
-Use Supabase as the backend for the first version. Supabase will provide user accounts, shared database storage, access control, and receipt photo storage.
+Use a dedicated Supabase project named SplitCasa as the backend for the first version. Supabase will provide user accounts, shared database storage, access control, and receipt photo storage.
 
 ## Alternatives considered
 
@@ -19,4 +19,4 @@ Use Supabase as the backend for the first version. Supabase will provide user ac
 
 ## Consequences
 
-The app can use real online data from the first implementation slice, which avoids rebuilding later. The trade-off is that the project must be configured carefully so only apartment members can see private expenses and receipt photos.
+The app can use real online data from the first implementation slice, which avoids rebuilding later. The trade-off is that the project must be configured carefully so only apartment members can see private expenses and receipt photos. The project was created in the `eu-central-1` region.
