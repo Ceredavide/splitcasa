@@ -780,3 +780,53 @@ h1 {
 .link-button.danger {
   color: #ffb2a2;
 }
+
+/* Custom split block in expense sheet */
+.split-block {
+  display: grid;
+  gap: 12px;
+}
+
+.split-toggle {
+  margin: 0;
+}
+
+.split-rows {
+  display: grid;
+  gap: 10px;
+}
+
+.split-row {
+  display: grid;
+  grid-template-columns: 1fr 130px;
+  gap: 10px;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.split-row input {
+  padding: 10px 12px !important;
+  border-radius: 12px !important;
+  text-align: right;
+}
+
+.split-name {
+  color: var(--ink);
+}
+
+.split-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 8px 4px 0;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.split-summary strong {
+  font-size: 16px;
+}

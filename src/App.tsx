@@ -890,8 +890,60 @@ function AddExpenseSheet({
     editing?.expense_date ?? todayIso(),
   );
   const [paidBy, setPaidBy] = useState(editing?.paid_by ?? currentUserId);
+
+  const initialSplitMode = useMemo<"equal" | "custom">(() => {
+    if (!editing) return "equal";
+    if (editing.expense_splits.length !== members.length) return "custom";
+    const equalShare = editing.amount / members.length;
+    const allEqual = editing.expense_splits.every(
+      (s) => Math.abs(s.share_amount - equalShare) < 0.02,
+    );
+    return allEqual ? "equal" : "custom";
+  }, [editing, members]);
+
+  const [splitMode, setSplitMode] = useState<"equal" | "custom">(
+    initialSplitMode,
+  );
+  const [customShares, setCustomShares] = useState<Record<string, string>>(
+    () => {
+      const init: Record<string, string> = {};
+      if (editing) {
+        for (const s of editing.expense_splits) {
+          init[s.user_id] = s.share_amount.toFixed(2);
+        }
+      }
+      // Make sure every current member has a slot.
+      for (const m of members) {
+        if (!(m.user_id in init)) init[m.user_id] = "0.00";
+      }
+      return init;
+    },
+  );
+
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const parsedAmount = Number(amount.replace(",", ".")) || 0;
+  const customSum = useMemo(() => {
+    let s = 0;
+    for (const m of members) {
+      const v = Number((customShares[m.user_id] ?? "0").replace(",", "."));
+      if (Number.isFinite(v)) s += v;
+    }
+    return Math.round(s * 100) / 100;
+  }, [customShares, members]);
+  const customMatches = Math.abs(customSum - Math.round(parsedAmount * 100) / 100) < 0.01;
+
+  function fillCustomEqual() {
+    if (members.length === 0 || parsedAmount <= 0) return;
+    const per = Math.floor((parsedAmount * 100) / members.length) / 100;
+    const remainder = Math.round((parsedAmount - per * members.length) * 100) / 100;
+    const next: Record<string, string> = {};
+    members.forEach((m, idx) => {
+      next[m.user_id] = (per + (idx === 0 ? remainder : 0)).toFixed(2);
+    });
+    setCustomShares(next);
+  }
 
   useEffect(() => {
     if (members.length > 0 && !members.find((m) => m.user_id === paidBy)) {
@@ -928,6 +980,34 @@ function AddExpenseSheet({
       return;
     }
 
+    let splitsPayload: Array<{ user_id: string; share_amount: string }> | null =
+      null;
+    if (splitMode === "custom") {
+      const rows: Array<{ user_id: string; share_amount: string }> = [];
+      let sum = 0;
+      for (const m of members) {
+        const v = Number(
+          (customShares[m.user_id] ?? "0").replace(",", "."),
+        );
+        if (!Number.isFinite(v) || v < 0) {
+          setError("Ogni quota deve essere un numero pari o maggiore di zero.");
+          return;
+        }
+        rows.push({ user_id: m.user_id, share_amount: v.toFixed(2) });
+        sum += v;
+      }
+      const sumRounded = Math.round(sum * 100) / 100;
+      if (
+        Math.abs(sumRounded - Math.round(numericAmount * 100) / 100) > 0.01
+      ) {
+        setError(
+          `La somma delle quote (${sumRounded.toFixed(2)}) non corrisponde al totale (${numericAmount.toFixed(2)}).`,
+        );
+        return;
+      }
+      splitsPayload = rows;
+    }
+
     setIsSubmitting(true);
     const { error: rpcError } = isEdit
       ? await supabase.rpc("update_expense", {
@@ -937,6 +1017,7 @@ function AddExpenseSheet({
           p_category: category,
           p_expense_date: expenseDate,
           p_paid_by: paidBy,
+          p_splits: splitsPayload,
         })
       : await supabase.rpc("create_expense", {
           p_title: trimmedTitle,
@@ -944,6 +1025,7 @@ function AddExpenseSheet({
           p_category: category,
           p_expense_date: expenseDate,
           p_paid_by: paidBy,
+          p_splits: splitsPayload,
         });
     setIsSubmitting(false);
 
@@ -1042,10 +1124,71 @@ function AddExpenseSheet({
             </select>
           </label>
 
-          <p className="form-message">
-            La spesa verra divisa in parti uguali tra i {members.length}{" "}
-            coinquilini attuali.
-          </p>
+          <div className="split-block">
+            <div className="auth-switch split-toggle" aria-label="Tipo di divisione">
+              <button
+                className={splitMode === "equal" ? "active" : ""}
+                onClick={() => setSplitMode("equal")}
+                type="button"
+              >
+                Dividi equamente
+              </button>
+              <button
+                className={splitMode === "custom" ? "active" : ""}
+                onClick={() => {
+                  if (splitMode !== "custom") fillCustomEqual();
+                  setSplitMode("custom");
+                }}
+                type="button"
+              >
+                Personalizza
+              </button>
+            </div>
+
+            {splitMode === "equal" ? (
+              <p className="form-message">
+                La spesa verra divisa in parti uguali tra i {members.length}{" "}
+                coinquilini attuali.
+              </p>
+            ) : (
+              <div className="split-rows">
+                {members.map((m) => (
+                  <label className="split-row" key={m.user_id}>
+                    <span className="split-name">
+                      {memberShortName(m)}
+                      {m.user_id === currentUserId ? " (tu)" : ""}
+                    </span>
+                    <input
+                      inputMode="decimal"
+                      onChange={(event) =>
+                        setCustomShares((prev) => ({
+                          ...prev,
+                          [m.user_id]: event.target.value,
+                        }))
+                      }
+                      placeholder="0.00"
+                      type="text"
+                      value={customShares[m.user_id] ?? ""}
+                    />
+                  </label>
+                ))}
+                <div className="split-summary">
+                  <span>Somma</span>
+                  <strong className={customMatches ? "good" : "warn"}>
+                    {formatMoney(customSum, apartment.currency)} /{" "}
+                    {formatMoney(parsedAmount || 0, apartment.currency)}
+                  </strong>
+                </div>
+                <button
+                  className="link-button"
+                  onClick={fillCustomEqual}
+                  type="button"
+                >
+                  Riempi con divisione equa
+                </button>
+              </div>
+            )}
+          </div>
 
           {error ? <p className="form-message error">{error}</p> : null}
 
