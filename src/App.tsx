@@ -1,3 +1,7 @@
+import { useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { hasSupabaseConfig, supabase } from "./supabase";
+
 const pages = ["Dashboard", "Spese", "Rimborsi", "Saldi", "Casa"] as const;
 
 const summaryCards = [
@@ -27,6 +31,66 @@ const pageCards = [
 ] as const;
 
 export function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [isLoadingSession, setIsLoadingSession] = useState(true);
+
+  useEffect(() => {
+    if (!supabase) {
+      setIsLoadingSession(false);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setIsLoadingSession(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setIsLoadingSession(false);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  if (!hasSupabaseConfig) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card" aria-labelledby="config-title">
+          <div className="brand auth-brand">
+            <div className="mark">S</div>
+            <span>SplitCasa</span>
+          </div>
+          <h1 id="config-title">Backend non collegato</h1>
+          <p className="lead">
+            Mancano le impostazioni locali per collegare Supabase. Quando saranno presenti,
+            qui apparira la schermata di accesso.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  if (isLoadingSession) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card" aria-live="polite">
+          <div className="brand auth-brand">
+            <div className="mark">S</div>
+            <span>SplitCasa</span>
+          </div>
+          <p className="lead">Controllo se sei gia dentro...</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return <AuthPage />;
+  }
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -35,9 +99,11 @@ export function App() {
           <span>SplitCasa</span>
         </div>
         <div className="user">
-          Appartamento non ancora creato
+          {session.user.email}
           <br />
-          Prima versione
+          <button className="link-button" onClick={() => void supabase?.auth.signOut()} type="button">
+            Esci
+          </button>
         </div>
       </header>
 
@@ -115,4 +181,160 @@ export function App() {
       </section>
     </main>
   );
+}
+
+function AuthPage() {
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const title = mode === "signin" ? "Accedi a SplitCasa" : "Crea il tuo account";
+  const buttonLabel = mode === "signin" ? "Accedi" : "Crea account";
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setMessage(null);
+
+    if (!supabase) {
+      setError("Il backend non e collegato. Riprova dopo la configurazione.");
+      return;
+    }
+
+    if (!email.trim() || !password) {
+      setError("Inserisci email e password.");
+      return;
+    }
+
+    if (password.length < 6) {
+      setError("La password deve avere almeno 6 caratteri.");
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    const result =
+      mode === "signin"
+        ? await supabase.auth.signInWithPassword({ email, password })
+        : await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+              emailRedirectTo: window.location.origin,
+            },
+          });
+
+    setIsSubmitting(false);
+
+    if (result.error) {
+      setError(toFriendlyAuthError(result.error.message));
+      return;
+    }
+
+    if (mode === "signup" && !result.data.session) {
+      setMessage(
+        "Account creato. Controlla la tua email per confermare l'accesso, poi torna qui.",
+      );
+      return;
+    }
+
+    setMessage(mode === "signin" ? "Accesso riuscito." : "Account creato.");
+  }
+
+  return (
+    <main className="auth-shell">
+      <section className="auth-card" aria-labelledby="auth-title">
+        <div className="brand auth-brand">
+          <div className="mark">S</div>
+          <span>SplitCasa</span>
+        </div>
+
+        <div className="auth-copy">
+          <span className="month">Accesso coinquilini</span>
+          <h1 id="auth-title">{title}</h1>
+          <p className="lead">
+            Entra con email e password. Dopo l'accesso arriverai alla dashboard del mese.
+          </p>
+        </div>
+
+        <div className="auth-switch" aria-label="Scegli accesso o registrazione">
+          <button
+            className={mode === "signin" ? "active" : ""}
+            onClick={() => {
+              setMode("signin");
+              setError(null);
+              setMessage(null);
+            }}
+            type="button"
+          >
+            Accedi
+          </button>
+          <button
+            className={mode === "signup" ? "active" : ""}
+            onClick={() => {
+              setMode("signup");
+              setError(null);
+              setMessage(null);
+            }}
+            type="button"
+          >
+            Crea account
+          </button>
+        </div>
+
+        <form className="auth-form" onSubmit={handleSubmit}>
+          <label>
+            Email
+            <input
+              autoComplete="email"
+              inputMode="email"
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="nome@email.com"
+              type="email"
+              value={email}
+            />
+          </label>
+
+          <label>
+            Password
+            <input
+              autoComplete={mode === "signin" ? "current-password" : "new-password"}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Almeno 6 caratteri"
+              type="password"
+              value={password}
+            />
+          </label>
+
+          {error ? <p className="form-message error">{error}</p> : null}
+          {message ? <p className="form-message success">{message}</p> : null}
+
+          <button className="button primary auth-submit" disabled={isSubmitting} type="submit">
+            {isSubmitting ? "Attendi..." : buttonLabel}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function toFriendlyAuthError(message: string) {
+  const normalized = message.toLowerCase();
+
+  if (normalized.includes("invalid login credentials")) {
+    return "Email o password non corretti.";
+  }
+
+  if (normalized.includes("email not confirmed")) {
+    return "Prima conferma la tua email, poi riprova ad accedere.";
+  }
+
+  if (normalized.includes("already registered") || normalized.includes("user already")) {
+    return "Questo account esiste gia. Prova ad accedere.";
+  }
+
+  return message || "Qualcosa non ha funzionato. Riprova tra poco.";
 }
