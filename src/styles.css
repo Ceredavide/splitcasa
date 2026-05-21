@@ -767,3 +767,16 @@ h1 {
   color: var(--amber);
   font-size: 22px;
 }
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.link-button.danger {
+  color: #ffb2a2;
+}

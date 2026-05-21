@@ -54,6 +54,7 @@ type Reimbursement = {
   amount: number;
   paid_on: string;
   note: string | null;
+  created_by: string;
   created_at: string;
 };
 
@@ -67,6 +68,7 @@ type Expense = {
   amount: number;
   category: ExpenseCategory;
   expense_date: string;
+  created_by: string;
   created_at: string;
   expense_splits: ExpenseSplit[];
 };
@@ -365,6 +367,15 @@ function HouseShell({
   const [reimbursements, setReimbursements] = useState<Reimbursement[]>([]);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isReimburseOpen, setIsReimburseOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [editingReimbursement, setEditingReimbursement] =
+    useState<Reimbursement | null>(null);
+
+  const isResponsible = useMemo(
+    () =>
+      members.find((m) => m.user_id === session.user.id)?.role === "responsible",
+    [members, session.user.id],
+  );
 
   const refreshMembers = useCallback(async () => {
     if (!supabase) return;
@@ -379,7 +390,7 @@ function HouseShell({
     const { data, error } = await supabase
       .from("expenses")
       .select(
-        "id, apartment_id, paid_by, title, amount, category, expense_date, created_at, expense_splits(user_id, share_amount)",
+        "id, apartment_id, paid_by, title, amount, category, expense_date, created_by, created_at, expense_splits(user_id, share_amount)",
       )
       .gte("expense_date", startOfMonthIso())
       .lte("expense_date", endOfMonthIso())
@@ -404,7 +415,9 @@ function HouseShell({
     if (!supabase) return;
     const { data, error } = await supabase
       .from("reimbursements")
-      .select("id, apartment_id, paid_by, paid_to, amount, paid_on, note, created_at")
+      .select(
+        "id, apartment_id, paid_by, paid_to, amount, paid_on, note, created_by, created_at",
+      )
       .gte("paid_on", startOfMonthIso())
       .lte("paid_on", endOfMonthIso())
       .order("paid_on", { ascending: false })
@@ -489,22 +502,45 @@ function HouseShell({
           expenses={expenses}
           reimbursements={reimbursements}
           currentUserId={session.user.id}
+          isResponsible={isResponsible}
           onAddExpense={() => setIsAddOpen(true)}
           onAddReimbursement={() => setIsReimburseOpen(true)}
+          onEditExpense={(expense) => setEditingExpense(expense)}
+          onDeleteExpense={async (expense) => {
+            if (!supabase) return;
+            await supabase.rpc("delete_expense", { p_id: expense.id });
+            void refreshExpenses();
+          }}
         />
       ) : activePage === "Spese" ? (
         <SpesePage
           apartment={apartment}
           members={members}
           expenses={expenses}
+          currentUserId={session.user.id}
+          isResponsible={isResponsible}
           onAddExpense={() => setIsAddOpen(true)}
+          onEditExpense={(expense) => setEditingExpense(expense)}
+          onDeleteExpense={async (expense) => {
+            if (!supabase) return;
+            await supabase.rpc("delete_expense", { p_id: expense.id });
+            void refreshExpenses();
+          }}
         />
       ) : activePage === "Rimborsi" ? (
         <RimborsiPage
           apartment={apartment}
           members={members}
           reimbursements={reimbursements}
+          currentUserId={session.user.id}
+          isResponsible={isResponsible}
           onAddReimbursement={() => setIsReimburseOpen(true)}
+          onEditReimbursement={(r) => setEditingReimbursement(r)}
+          onDeleteReimbursement={async (r) => {
+            if (!supabase) return;
+            await supabase.rpc("delete_reimbursement", { p_id: r.id });
+            void refreshReimbursements();
+          }}
         />
       ) : activePage === "Saldi" ? (
         <SaldiPage
@@ -523,29 +559,39 @@ function HouseShell({
         />
       ) : null}
 
-      {isAddOpen ? (
+      {isAddOpen || editingExpense ? (
         <AddExpenseSheet
           apartment={apartment}
+          editing={editingExpense}
           members={members}
           currentUserId={session.user.id}
-          onClose={() => setIsAddOpen(false)}
-          onCreated={() => {
+          onClose={() => {
             setIsAddOpen(false);
+            setEditingExpense(null);
+          }}
+          onSaved={() => {
+            setIsAddOpen(false);
+            setEditingExpense(null);
             void refreshExpenses();
           }}
         />
       ) : null}
 
-      {isReimburseOpen ? (
+      {isReimburseOpen || editingReimbursement ? (
         <AddReimbursementSheet
           apartment={apartment}
+          editing={editingReimbursement}
           expenses={expenses}
           reimbursements={reimbursements}
           members={members}
           currentUserId={session.user.id}
-          onClose={() => setIsReimburseOpen(false)}
-          onCreated={() => {
+          onClose={() => {
             setIsReimburseOpen(false);
+            setEditingReimbursement(null);
+          }}
+          onSaved={() => {
+            setIsReimburseOpen(false);
+            setEditingReimbursement(null);
             void refreshReimbursements();
           }}
         />
@@ -560,16 +606,22 @@ function DashboardView({
   expenses,
   reimbursements,
   currentUserId,
+  isResponsible,
   onAddExpense,
   onAddReimbursement,
+  onEditExpense,
+  onDeleteExpense,
 }: {
   apartment: Apartment;
   members: Member[];
   expenses: Expense[];
   reimbursements: Reimbursement[];
   currentUserId: string;
+  isResponsible: boolean;
   onAddExpense: () => void;
   onAddReimbursement: () => void;
+  onEditExpense: (expense: Expense) => void;
+  onDeleteExpense: (expense: Expense) => Promise<void> | void;
 }) {
   const totals = useMemo(
     () => computeMonthlyTotals(expenses, reimbursements, currentUserId),
@@ -652,9 +704,14 @@ function DashboardView({
               {recentExpenses.map((expense) => (
                 <ExpenseCard
                   apartment={apartment}
+                  canModify={
+                    expense.created_by === currentUserId || isResponsible
+                  }
                   expense={expense}
                   key={expense.id}
                   members={members}
+                  onDelete={onDeleteExpense}
+                  onEdit={onEditExpense}
                 />
               ))}
             </div>
@@ -669,12 +726,20 @@ function SpesePage({
   apartment,
   members,
   expenses,
+  currentUserId,
+  isResponsible,
   onAddExpense,
+  onEditExpense,
+  onDeleteExpense,
 }: {
   apartment: Apartment;
   members: Member[];
   expenses: Expense[];
+  currentUserId: string;
+  isResponsible: boolean;
   onAddExpense: () => void;
+  onEditExpense: (expense: Expense) => void;
+  onDeleteExpense: (expense: Expense) => Promise<void> | void;
 }) {
   return (
     <section className="layout layout-single" aria-label="Spese del mese">
@@ -707,9 +772,14 @@ function SpesePage({
               {expenses.map((expense) => (
                 <ExpenseCard
                   apartment={apartment}
+                  canModify={
+                    expense.created_by === currentUserId || isResponsible
+                  }
                   expense={expense}
                   key={expense.id}
                   members={members}
+                  onDelete={onDeleteExpense}
+                  onEdit={onEditExpense}
                 />
               ))}
             </div>
@@ -722,15 +792,29 @@ function SpesePage({
 
 function ExpenseCard({
   apartment,
+  canModify,
   expense,
   members,
+  onDelete,
+  onEdit,
 }: {
   apartment: Apartment;
+  canModify: boolean;
   expense: Expense;
   members: Member[];
+  onDelete: (expense: Expense) => Promise<void> | void;
+  onEdit: (expense: Expense) => void;
 }) {
   const payer = members.find((m) => m.user_id === expense.paid_by);
   const payerLabel = payer ? memberShortName(payer) : "Sconosciuto";
+
+  async function handleDelete() {
+    const confirmed = window.confirm(
+      `Eliminare la spesa "${expense.title}" (${formatMoney(expense.amount, apartment.currency)})? L'operazione non si puo annullare.`,
+    );
+    if (!confirmed) return;
+    await onDelete(expense);
+  }
 
   return (
     <article className="expense-card">
@@ -755,6 +839,25 @@ function ExpenseCard({
           <span className="expense-dot">·</span>
           <span>{formatExpenseDate(expense.expense_date)}</span>
         </div>
+        {canModify ? (
+          <div className="card-actions">
+            <button
+              className="link-button"
+              onClick={() => onEdit(expense)}
+              type="button"
+            >
+              Modifica
+            </button>
+            <span className="expense-dot">·</span>
+            <button
+              className="link-button danger"
+              onClick={() => void handleDelete()}
+              type="button"
+            >
+              Elimina
+            </button>
+          </div>
+        ) : null}
       </div>
     </article>
   );
@@ -762,22 +865,31 @@ function ExpenseCard({
 
 function AddExpenseSheet({
   apartment,
+  editing,
   members,
   currentUserId,
   onClose,
-  onCreated,
+  onSaved,
 }: {
   apartment: Apartment;
+  editing: Expense | null;
   members: Member[];
   currentUserId: string;
   onClose: () => void;
-  onCreated: () => void;
+  onSaved: () => void;
 }) {
-  const [title, setTitle] = useState("");
-  const [amount, setAmount] = useState("");
-  const [category, setCategory] = useState<ExpenseCategory>("Spesa alimentare");
-  const [expenseDate, setExpenseDate] = useState(todayIso());
-  const [paidBy, setPaidBy] = useState(currentUserId);
+  const isEdit = editing !== null;
+  const [title, setTitle] = useState(editing?.title ?? "");
+  const [amount, setAmount] = useState(
+    editing ? editing.amount.toFixed(2) : "",
+  );
+  const [category, setCategory] = useState<ExpenseCategory>(
+    editing?.category ?? "Spesa alimentare",
+  );
+  const [expenseDate, setExpenseDate] = useState(
+    editing?.expense_date ?? todayIso(),
+  );
+  const [paidBy, setPaidBy] = useState(editing?.paid_by ?? currentUserId);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -817,13 +929,22 @@ function AddExpenseSheet({
     }
 
     setIsSubmitting(true);
-    const { error: rpcError } = await supabase.rpc("create_expense", {
-      p_title: trimmedTitle,
-      p_amount: numericAmount.toFixed(2),
-      p_category: category,
-      p_expense_date: expenseDate,
-      p_paid_by: paidBy,
-    });
+    const { error: rpcError } = isEdit
+      ? await supabase.rpc("update_expense", {
+          p_id: editing!.id,
+          p_title: trimmedTitle,
+          p_amount: numericAmount.toFixed(2),
+          p_category: category,
+          p_expense_date: expenseDate,
+          p_paid_by: paidBy,
+        })
+      : await supabase.rpc("create_expense", {
+          p_title: trimmedTitle,
+          p_amount: numericAmount.toFixed(2),
+          p_category: category,
+          p_expense_date: expenseDate,
+          p_paid_by: paidBy,
+        });
     setIsSubmitting(false);
 
     if (rpcError) {
@@ -831,7 +952,7 @@ function AddExpenseSheet({
       return;
     }
 
-    onCreated();
+    onSaved();
   }
 
   return (
@@ -843,7 +964,9 @@ function AddExpenseSheet({
         role="dialog"
       >
         <div className="sheet-header">
-          <h2 id="add-expense-title">Aggiungi una spesa</h2>
+          <h2 id="add-expense-title">
+            {isEdit ? "Modifica spesa" : "Aggiungi una spesa"}
+          </h2>
           <button
             aria-label="Chiudi"
             className="link-button"
@@ -931,7 +1054,11 @@ function AddExpenseSheet({
             disabled={isSubmitting}
             type="submit"
           >
-            {isSubmitting ? "Sto salvando..." : "Salva spesa"}
+            {isSubmitting
+              ? "Sto salvando..."
+              : isEdit
+                ? "Salva modifiche"
+                : "Salva spesa"}
           </button>
         </form>
       </div>
@@ -1201,12 +1328,20 @@ function RimborsiPage({
   apartment,
   members,
   reimbursements,
+  currentUserId,
+  isResponsible,
   onAddReimbursement,
+  onEditReimbursement,
+  onDeleteReimbursement,
 }: {
   apartment: Apartment;
   members: Member[];
   reimbursements: Reimbursement[];
+  currentUserId: string;
+  isResponsible: boolean;
   onAddReimbursement: () => void;
+  onEditReimbursement: (r: Reimbursement) => void;
+  onDeleteReimbursement: (r: Reimbursement) => Promise<void> | void;
 }) {
   const canReimburse = members.length >= 2;
 
@@ -1246,8 +1381,13 @@ function RimborsiPage({
               {reimbursements.map((r) => (
                 <ReimbursementCard
                   apartment={apartment}
+                  canModify={
+                    r.created_by === currentUserId || isResponsible
+                  }
                   key={r.id}
                   members={members}
+                  onDelete={onDeleteReimbursement}
+                  onEdit={onEditReimbursement}
                   reimbursement={r}
                 />
               ))}
@@ -1261,17 +1401,31 @@ function RimborsiPage({
 
 function ReimbursementCard({
   apartment,
+  canModify,
   members,
+  onDelete,
+  onEdit,
   reimbursement,
 }: {
   apartment: Apartment;
+  canModify: boolean;
   members: Member[];
+  onDelete: (r: Reimbursement) => Promise<void> | void;
+  onEdit: (r: Reimbursement) => void;
   reimbursement: Reimbursement;
 }) {
   const fromMember = members.find((m) => m.user_id === reimbursement.paid_by);
   const toMember = members.find((m) => m.user_id === reimbursement.paid_to);
   const fromLabel = fromMember ? memberShortName(fromMember) : "Sconosciuto";
   const toLabel = toMember ? memberShortName(toMember) : "Sconosciuto";
+
+  async function handleDelete() {
+    const confirmed = window.confirm(
+      `Eliminare il rimborso di ${formatMoney(reimbursement.amount, apartment.currency)} da ${fromLabel} a ${toLabel}? L'operazione non si puo annullare.`,
+    );
+    if (!confirmed) return;
+    await onDelete(reimbursement);
+  }
 
   return (
     <article className="expense-card reimbursement-card">
@@ -1298,6 +1452,25 @@ function ReimbursementCard({
             </>
           ) : null}
         </div>
+        {canModify ? (
+          <div className="card-actions">
+            <button
+              className="link-button"
+              onClick={() => onEdit(reimbursement)}
+              type="button"
+            >
+              Modifica
+            </button>
+            <span className="expense-dot">·</span>
+            <button
+              className="link-button danger"
+              onClick={() => void handleDelete()}
+              type="button"
+            >
+              Elimina
+            </button>
+          </div>
+        ) : null}
       </div>
     </article>
   );
@@ -1360,42 +1533,54 @@ function formatMoneyShort(amount: number): string {
 
 function AddReimbursementSheet({
   apartment,
+  editing,
   expenses,
   reimbursements,
   members,
   currentUserId,
   onClose,
-  onCreated,
+  onSaved,
 }: {
   apartment: Apartment;
+  editing: Reimbursement | null;
   expenses: Expense[];
   reimbursements: Reimbursement[];
   members: Member[];
   currentUserId: string;
   onClose: () => void;
-  onCreated: () => void;
+  onSaved: () => void;
 }) {
+  const isEdit = editing !== null;
+  // When editing, the original sender is editing.paid_by. The form still acts
+  // as "I sent this": only the creator or responsible can reach this UI.
+  const effectiveSenderId = editing?.paid_by ?? currentUserId;
   const otherMembers = useMemo(
-    () => members.filter((m) => m.user_id !== currentUserId),
-    [members, currentUserId],
+    () => members.filter((m) => m.user_id !== effectiveSenderId),
+    [members, effectiveSenderId],
   );
-  const [paidTo, setPaidTo] = useState(otherMembers[0]?.user_id ?? "");
-  const [amount, setAmount] = useState("");
-  const [paidOn, setPaidOn] = useState(todayIso());
-  const [note, setNote] = useState("");
+  const [paidTo, setPaidTo] = useState(
+    editing?.paid_to ?? otherMembers[0]?.user_id ?? "",
+  );
+  const [amount, setAmount] = useState(
+    editing ? editing.amount.toFixed(2) : "",
+  );
+  const [paidOn, setPaidOn] = useState(editing?.paid_on ?? todayIso());
+  const [note, setNote] = useState(editing?.note ?? "");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const suggestion = useMemo(
     () =>
-      computePairwiseSuggestion(
-        members,
-        expenses,
-        reimbursements,
-        currentUserId,
-        paidTo,
-      ),
-    [members, expenses, reimbursements, currentUserId, paidTo],
+      isEdit
+        ? null
+        : computePairwiseSuggestion(
+            members,
+            expenses,
+            reimbursements,
+            currentUserId,
+            paidTo,
+          ),
+    [isEdit, members, expenses, reimbursements, currentUserId, paidTo],
   );
 
   useEffect(() => {
@@ -1433,12 +1618,20 @@ function AddReimbursementSheet({
     }
 
     setIsSubmitting(true);
-    const { error: rpcError } = await supabase.rpc("create_reimbursement", {
-      p_paid_to: paidTo,
-      p_amount: numericAmount.toFixed(2),
-      p_paid_on: paidOn,
-      p_note: note.trim() || null,
-    });
+    const { error: rpcError } = isEdit
+      ? await supabase.rpc("update_reimbursement", {
+          p_id: editing!.id,
+          p_paid_to: paidTo,
+          p_amount: numericAmount.toFixed(2),
+          p_paid_on: paidOn,
+          p_note: note.trim() || null,
+        })
+      : await supabase.rpc("create_reimbursement", {
+          p_paid_to: paidTo,
+          p_amount: numericAmount.toFixed(2),
+          p_paid_on: paidOn,
+          p_note: note.trim() || null,
+        });
     setIsSubmitting(false);
 
     if (rpcError) {
@@ -1446,7 +1639,7 @@ function AddReimbursementSheet({
       return;
     }
 
-    onCreated();
+    onSaved();
   }
 
   if (otherMembers.length === 0) {
@@ -1480,15 +1673,32 @@ function AddReimbursementSheet({
         role="dialog"
       >
         <div className="sheet-header">
-          <h2 id="add-reimbursement-title">Registra rimborso</h2>
+          <h2 id="add-reimbursement-title">
+            {isEdit ? "Modifica rimborso" : "Registra rimborso"}
+          </h2>
           <button className="link-button" onClick={onClose} type="button">
             Chiudi
           </button>
         </div>
 
         <p className="form-message" style={{ marginBottom: 6 }}>
-          Stai registrando un pagamento che <strong>hai fatto tu</strong> a un
-          coinquilino.
+          {isEdit ? (
+            <>
+              Stai modificando un pagamento fatto da{" "}
+              <strong>
+                {memberShortName(
+                  members.find((m) => m.user_id === effectiveSenderId) ??
+                    members[0],
+                )}
+              </strong>
+              .
+            </>
+          ) : (
+            <>
+              Stai registrando un pagamento che <strong>hai fatto tu</strong> a un
+              coinquilino.
+            </>
+          )}
         </p>
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -1567,7 +1777,11 @@ function AddReimbursementSheet({
             disabled={isSubmitting}
             type="submit"
           >
-            {isSubmitting ? "Sto salvando..." : "Salva rimborso"}
+            {isSubmitting
+              ? "Sto salvando..."
+              : isEdit
+                ? "Salva modifiche"
+                : "Salva rimborso"}
           </button>
         </form>
       </div>
