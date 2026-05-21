@@ -150,6 +150,7 @@ A persistent, growing list. The agent adds a row every time a slice touches sens
 | Receipt photo storage | Receipt images may contain personal purchase information. | Experienced web developer / privacy-aware developer | pending |
 | Production backend and deployment | Real online data needs secure configuration before broader use. | Experienced web developer | pending |
 | Invitations via shareable link | The link acts as a bearer token: anyone who receives the link and signs in with the matching email can join the apartment. Acceptable for the original 4-roommate scope, not for public sharing. | Experienced web developer / security-aware developer | pending |
+| Leaked-password protection (HaveIBeenPwned check) | Disabled on the Supabase free plan; only available on Pro. Without it, users can pick a password that already appears in public breaches. App-level password min length is 10. | Experienced web developer; product decision on Supabase paid plan | pending |
 
 ## 13. Open questions
 
