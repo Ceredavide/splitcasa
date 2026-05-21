@@ -760,3 +760,10 @@ h1 {
 .muted {
   color: var(--muted);
 }
+
+/* Reimbursement variant */
+.reimbursement-card .reimbursement-avatar {
+  background: rgba(246, 195, 109, 0.18);
+  color: var(--amber);
+  font-size: 22px;
+}

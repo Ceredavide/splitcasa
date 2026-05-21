@@ -46,6 +46,17 @@ const CATEGORY_INITIAL: Record<ExpenseCategory, string> = {
   Altro: "Al",
 };
 
+type Reimbursement = {
+  id: string;
+  apartment_id: string;
+  paid_by: string;
+  paid_to: string;
+  amount: number;
+  paid_on: string;
+  note: string | null;
+  created_at: string;
+};
+
 type ExpenseSplit = { user_id: string; share_amount: number };
 
 type Expense = {
@@ -351,7 +362,9 @@ function HouseShell({
   const [activePage, setActivePage] = useState<PageId>("Dashboard");
   const [members, setMembers] = useState<Member[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [reimbursements, setReimbursements] = useState<Reimbursement[]>([]);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isReimburseOpen, setIsReimburseOpen] = useState(false);
 
   const refreshMembers = useCallback(async () => {
     if (!supabase) return;
@@ -387,10 +400,31 @@ function HouseShell({
     }
   }, []);
 
+  const refreshReimbursements = useCallback(async () => {
+    if (!supabase) return;
+    const { data, error } = await supabase
+      .from("reimbursements")
+      .select("id, apartment_id, paid_by, paid_to, amount, paid_on, note, created_at")
+      .gte("paid_on", startOfMonthIso())
+      .lte("paid_on", endOfMonthIso())
+      .order("paid_on", { ascending: false })
+      .order("created_at", { ascending: false });
+
+    if (!error) {
+      setReimbursements(
+        ((data ?? []) as unknown as Reimbursement[]).map((r) => ({
+          ...r,
+          amount: Number(r.amount),
+        })),
+      );
+    }
+  }, []);
+
   useEffect(() => {
     void refreshMembers();
     void refreshExpenses();
-  }, [refreshMembers, refreshExpenses]);
+    void refreshReimbursements();
+  }, [refreshMembers, refreshExpenses, refreshReimbursements]);
 
   return (
     <main className="shell">
@@ -419,7 +453,8 @@ function HouseShell({
             page === "Dashboard" ||
             page === "Casa" ||
             page === "Spese" ||
-            page === "Saldi";
+            page === "Saldi" ||
+            page === "Rimborsi";
           return (
             <button
               className={`tab ${isActive ? "active" : ""}`}
@@ -452,8 +487,10 @@ function HouseShell({
           apartment={apartment}
           members={members}
           expenses={expenses}
+          reimbursements={reimbursements}
           currentUserId={session.user.id}
           onAddExpense={() => setIsAddOpen(true)}
+          onAddReimbursement={() => setIsReimburseOpen(true)}
         />
       ) : activePage === "Spese" ? (
         <SpesePage
@@ -462,11 +499,19 @@ function HouseShell({
           expenses={expenses}
           onAddExpense={() => setIsAddOpen(true)}
         />
+      ) : activePage === "Rimborsi" ? (
+        <RimborsiPage
+          apartment={apartment}
+          members={members}
+          reimbursements={reimbursements}
+          onAddReimbursement={() => setIsReimburseOpen(true)}
+        />
       ) : activePage === "Saldi" ? (
         <SaldiPage
           apartment={apartment}
           members={members}
           expenses={expenses}
+          reimbursements={reimbursements}
           currentUserId={session.user.id}
         />
       ) : activePage === "Casa" ? (
@@ -490,6 +535,19 @@ function HouseShell({
           }}
         />
       ) : null}
+
+      {isReimburseOpen ? (
+        <AddReimbursementSheet
+          apartment={apartment}
+          members={members}
+          currentUserId={session.user.id}
+          onClose={() => setIsReimburseOpen(false)}
+          onCreated={() => {
+            setIsReimburseOpen(false);
+            void refreshReimbursements();
+          }}
+        />
+      ) : null}
     </main>
   );
 }
@@ -498,24 +556,29 @@ function DashboardView({
   apartment,
   members,
   expenses,
+  reimbursements,
   currentUserId,
   onAddExpense,
+  onAddReimbursement,
 }: {
   apartment: Apartment;
   members: Member[];
   expenses: Expense[];
+  reimbursements: Reimbursement[];
   currentUserId: string;
   onAddExpense: () => void;
+  onAddReimbursement: () => void;
 }) {
   const totals = useMemo(
-    () => computeMonthlyTotals(expenses, currentUserId),
-    [expenses, currentUserId],
+    () => computeMonthlyTotals(expenses, reimbursements, currentUserId),
+    [expenses, reimbursements, currentUserId],
   );
 
   const recentExpenses = expenses.slice(0, 5);
 
   const balanceTone =
     totals.myBalance > 0 ? "good" : totals.myBalance < 0 ? "warn" : "neutral";
+  const canReimburse = members.length >= 2;
 
   return (
     <section className="layout" aria-label="Dashboard del mese">
@@ -525,7 +588,7 @@ function DashboardView({
           <h1>Conti di casa chiari, divisi in pagine semplici.</h1>
           <p className="lead">
             Benvenuto in <strong>{apartment.name}</strong>. Aggiungi le spese del
-            mese e vedi quanto avete speso insieme.
+            mese, registra i rimborsi e vedi quanto avete speso insieme.
           </p>
 
           <div className="actions">
@@ -536,7 +599,12 @@ function DashboardView({
             >
               + Aggiungi spesa
             </button>
-            <button className="button secondary" type="button" disabled>
+            <button
+              className="button secondary"
+              disabled={!canReimburse}
+              onClick={onAddReimbursement}
+              type="button"
+            >
               Registra rimborso
             </button>
           </div>
@@ -560,8 +628,8 @@ function DashboardView({
               <div className="value neutral">{expenses.length}</div>
             </article>
             <article className="card">
-              <div className="label">Stato mese</div>
-              <div className="value warn">Aperto</div>
+              <div className="label">Rimborsi del mese</div>
+              <div className="value neutral">{reimbursements.length}</div>
             </article>
           </div>
         </div>
@@ -879,20 +947,32 @@ type MemberBalance = {
 function computePerMemberBalances(
   members: Member[],
   expenses: Expense[],
+  reimbursements: Reimbursement[],
 ): MemberBalance[] {
   const round = (n: number) => Math.round(n * 100) / 100;
   return members.map((member) => {
     let paid = 0;
     let share = 0;
+    let sent = 0;
+    let received = 0;
     for (const expense of expenses) {
       if (expense.paid_by === member.user_id) paid += expense.amount;
       for (const split of expense.expense_splits) {
         if (split.user_id === member.user_id) share += split.share_amount;
       }
     }
+    for (const reimbursement of reimbursements) {
+      if (reimbursement.paid_by === member.user_id) sent += reimbursement.amount;
+      if (reimbursement.paid_to === member.user_id) received += reimbursement.amount;
+    }
     paid = round(paid);
     share = round(share);
-    return { member, paid, share, balance: round(paid - share) };
+    return {
+      member,
+      paid,
+      share,
+      balance: round(paid + sent - share - received),
+    };
   });
 }
 
@@ -936,20 +1016,23 @@ function SaldiPage({
   apartment,
   members,
   expenses,
+  reimbursements,
   currentUserId,
 }: {
   apartment: Apartment;
   members: Member[];
   expenses: Expense[];
+  reimbursements: Reimbursement[];
   currentUserId: string;
 }) {
   const balances = useMemo(
-    () => computePerMemberBalances(members, expenses),
-    [members, expenses],
+    () => computePerMemberBalances(members, expenses, reimbursements),
+    [members, expenses, reimbursements],
   );
   const settlements = useMemo(() => computeSettlements(balances), [balances]);
 
-  const hasData = expenses.length > 0 && members.length > 0;
+  const hasData =
+    (expenses.length > 0 || reimbursements.length > 0) && members.length > 0;
 
   return (
     <section className="layout layout-single" aria-label="Saldi del mese">
@@ -1012,9 +1095,9 @@ function SaldiPage({
                   </ul>
                 )}
                 <p className="form-message" style={{ marginTop: 14 }}>
-                  I trasferimenti effettivi (contanti, bonifici, ecc.) vanno
-                  registrati a parte nei rimborsi - li aggiungeremo come prossima
-                  funzione.
+                  Quando uno fa il trasferimento (contanti, bonifico, ecc.),
+                  registralo nella tab Rimborsi - il saldo si aggiornera di
+                  conseguenza.
                 </p>
               </section>
             </>
@@ -1074,10 +1157,16 @@ function memberShortName(member: Member): string {
   return member.email.slice(0, at);
 }
 
-function computeMonthlyTotals(expenses: Expense[], currentUserId: string) {
+function computeMonthlyTotals(
+  expenses: Expense[],
+  reimbursements: Reimbursement[],
+  currentUserId: string,
+) {
   let total = 0;
   let myPaid = 0;
   let myShare = 0;
+  let myReimbursementsSent = 0;
+  let myReimbursementsReceived = 0;
   for (const expense of expenses) {
     total += expense.amount;
     if (expense.paid_by === currentUserId) {
@@ -1089,11 +1178,307 @@ function computeMonthlyTotals(expenses: Expense[], currentUserId: string) {
       }
     }
   }
+  for (const reimbursement of reimbursements) {
+    if (reimbursement.paid_by === currentUserId) {
+      myReimbursementsSent += reimbursement.amount;
+    }
+    if (reimbursement.paid_to === currentUserId) {
+      myReimbursementsReceived += reimbursement.amount;
+    }
+  }
   const round = (n: number) => Math.round(n * 100) / 100;
   return {
     total: round(total),
-    myBalance: round(myPaid - myShare),
+    myBalance: round(
+      myPaid + myReimbursementsSent - myShare - myReimbursementsReceived,
+    ),
   };
+}
+
+function RimborsiPage({
+  apartment,
+  members,
+  reimbursements,
+  onAddReimbursement,
+}: {
+  apartment: Apartment;
+  members: Member[];
+  reimbursements: Reimbursement[];
+  onAddReimbursement: () => void;
+}) {
+  const canReimburse = members.length >= 2;
+
+  return (
+    <section className="layout layout-single" aria-label="Rimborsi del mese">
+      <div>
+        <div className="panel">
+          <div className="month">{apartment.name} - rimborsi del mese</div>
+          <h1>Rimborsi di questo mese</h1>
+          <p className="lead">
+            Quando qualcuno paga in contanti, fa un bonifico o restituisce dei
+            soldi a un coinquilino, registralo qui. Si aggiornano i saldi.
+          </p>
+
+          <div className="actions">
+            <button
+              className="button primary"
+              disabled={!canReimburse}
+              onClick={onAddReimbursement}
+              type="button"
+            >
+              + Registra rimborso
+            </button>
+          </div>
+
+          {!canReimburse ? (
+            <p className="form-message" style={{ marginTop: 16 }}>
+              Per registrare un rimborso servono almeno 2 coinquilini in casa.
+            </p>
+          ) : reimbursements.length === 0 ? (
+            <div className="empty-state" style={{ marginTop: 16 }}>
+              <strong>Nessun rimborso ancora</strong>
+              <p>Aggiungi il primo rimborso per vederlo apparire qui.</p>
+            </div>
+          ) : (
+            <div className="expense-cards" style={{ marginTop: 20 }}>
+              {reimbursements.map((r) => (
+                <ReimbursementCard
+                  apartment={apartment}
+                  key={r.id}
+                  members={members}
+                  reimbursement={r}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ReimbursementCard({
+  apartment,
+  members,
+  reimbursement,
+}: {
+  apartment: Apartment;
+  members: Member[];
+  reimbursement: Reimbursement;
+}) {
+  const fromMember = members.find((m) => m.user_id === reimbursement.paid_by);
+  const toMember = members.find((m) => m.user_id === reimbursement.paid_to);
+  const fromLabel = fromMember ? memberShortName(fromMember) : "Sconosciuto";
+  const toLabel = toMember ? memberShortName(toMember) : "Sconosciuto";
+
+  return (
+    <article className="expense-card reimbursement-card">
+      <div className="expense-avatar reimbursement-avatar" aria-hidden="true">
+        →
+      </div>
+      <div className="expense-body">
+        <div className="expense-title-row">
+          <strong className="expense-title">
+            {fromLabel} <span className="muted">→</span> {toLabel}
+          </strong>
+          <span className="expense-amount">
+            {formatMoney(reimbursement.amount, apartment.currency)}
+          </span>
+        </div>
+        <div className="expense-meta">
+          <span>Rimborso</span>
+          <span className="expense-dot">·</span>
+          <span>{formatExpenseDate(reimbursement.paid_on)}</span>
+          {reimbursement.note ? (
+            <>
+              <span className="expense-dot">·</span>
+              <span>"{reimbursement.note}"</span>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function AddReimbursementSheet({
+  apartment,
+  members,
+  currentUserId,
+  onClose,
+  onCreated,
+}: {
+  apartment: Apartment;
+  members: Member[];
+  currentUserId: string;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const otherMembers = useMemo(
+    () => members.filter((m) => m.user_id !== currentUserId),
+    [members, currentUserId],
+  );
+  const [paidTo, setPaidTo] = useState(otherMembers[0]?.user_id ?? "");
+  const [amount, setAmount] = useState("");
+  const [paidOn, setPaidOn] = useState(todayIso());
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (otherMembers.length > 0 && !otherMembers.find((m) => m.user_id === paidTo)) {
+      setPaidTo(otherMembers[0].user_id);
+    }
+  }, [otherMembers, paidTo]);
+
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+
+    if (!supabase) {
+      setError("Il backend non e collegato.");
+      return;
+    }
+
+    if (!paidTo) {
+      setError("Scegli a chi e stato pagato il rimborso.");
+      return;
+    }
+
+    const numericAmount = Number(amount.replace(",", "."));
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setError("L'importo deve essere un numero maggiore di zero.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    const { error: rpcError } = await supabase.rpc("create_reimbursement", {
+      p_paid_to: paidTo,
+      p_amount: numericAmount.toFixed(2),
+      p_paid_on: paidOn,
+      p_note: note.trim() || null,
+    });
+    setIsSubmitting(false);
+
+    if (rpcError) {
+      setError(rpcError.message || "Non sono riuscito a salvare il rimborso.");
+      return;
+    }
+
+    onCreated();
+  }
+
+  if (otherMembers.length === 0) {
+    return (
+      <div className="sheet-backdrop" onClick={onClose} role="presentation">
+        <div
+          className="sheet"
+          onClick={(event) => event.stopPropagation()}
+          role="dialog"
+        >
+          <div className="sheet-header">
+            <h2>Registra rimborso</h2>
+            <button className="link-button" onClick={onClose} type="button">
+              Chiudi
+            </button>
+          </div>
+          <p className="form-message">
+            Servono almeno 2 coinquilini in casa per registrare un rimborso.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="sheet-backdrop" onClick={onClose} role="presentation">
+      <div
+        aria-labelledby="add-reimbursement-title"
+        className="sheet"
+        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+      >
+        <div className="sheet-header">
+          <h2 id="add-reimbursement-title">Registra rimborso</h2>
+          <button className="link-button" onClick={onClose} type="button">
+            Chiudi
+          </button>
+        </div>
+
+        <p className="form-message" style={{ marginBottom: 6 }}>
+          Stai registrando un pagamento che <strong>hai fatto tu</strong> a un
+          coinquilino.
+        </p>
+
+        <form className="auth-form" onSubmit={handleSubmit}>
+          <label>
+            A chi hai pagato
+            <select
+              onChange={(event) => setPaidTo(event.target.value)}
+              value={paidTo}
+            >
+              {otherMembers.map((m) => (
+                <option key={m.user_id} value={m.user_id}>
+                  {memberShortName(m)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            Importo ({apartment.currency})
+            <input
+              autoFocus
+              inputMode="decimal"
+              onChange={(event) => setAmount(event.target.value)}
+              placeholder="0.00"
+              type="text"
+              value={amount}
+            />
+          </label>
+
+          <label>
+            Data
+            <input
+              max={todayIso()}
+              onChange={(event) => setPaidOn(event.target.value)}
+              type="date"
+              value={paidOn}
+            />
+          </label>
+
+          <label>
+            Nota (opzionale)
+            <input
+              maxLength={200}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="Es. Contante per la bolletta"
+              type="text"
+              value={note}
+            />
+          </label>
+
+          {error ? <p className="form-message error">{error}</p> : null}
+
+          <button
+            className="button primary auth-submit"
+            disabled={isSubmitting}
+            type="submit"
+          >
+            {isSubmitting ? "Sto salvando..." : "Salva rimborso"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
 }
 
 function HousePage({
