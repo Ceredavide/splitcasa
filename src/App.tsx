@@ -539,6 +539,8 @@ function HouseShell({
       {isReimburseOpen ? (
         <AddReimbursementSheet
           apartment={apartment}
+          expenses={expenses}
+          reimbursements={reimbursements}
           members={members}
           currentUserId={session.user.id}
           onClose={() => setIsReimburseOpen(false)}
@@ -1301,14 +1303,73 @@ function ReimbursementCard({
   );
 }
 
+type PairwiseSuggestion =
+  | { type: "owed"; amount: number; message: string }
+  | { type: "warn"; amount: number; message: string }
+  | { type: "even"; amount: number; message: string };
+
+function computePairwiseSuggestion(
+  members: Member[],
+  expenses: Expense[],
+  reimbursements: Reimbursement[],
+  fromUserId: string,
+  toUserId: string,
+): PairwiseSuggestion | null {
+  if (!toUserId) return null;
+  const recipient = members.find((m) => m.user_id === toUserId);
+  if (!recipient) return null;
+  const recipientLabel = memberShortName(recipient);
+
+  const balances = computePerMemberBalances(members, expenses, reimbursements);
+  const settlements = computeSettlements(balances);
+
+  // Does the current user owe the recipient?
+  const owedToRecipient = settlements.find(
+    (s) => s.from.user_id === fromUserId && s.to.user_id === toUserId,
+  );
+  if (owedToRecipient) {
+    return {
+      type: "owed",
+      amount: owedToRecipient.amount,
+      message: `Devi ${formatMoneyShort(owedToRecipient.amount)} a ${recipientLabel} questo mese. Questo rimborso chiudera o ridurra il debito.`,
+    };
+  }
+
+  // Does the recipient owe the current user?
+  const owedToMe = settlements.find(
+    (s) => s.from.user_id === toUserId && s.to.user_id === fromUserId,
+  );
+  if (owedToMe) {
+    return {
+      type: "warn",
+      amount: owedToMe.amount,
+      message: `${recipientLabel} ti deve ${formatMoneyShort(owedToMe.amount)} questo mese, non il contrario. Sei sicuro di voler pagare?`,
+    };
+  }
+
+  return {
+    type: "warn",
+    amount: 0,
+    message: `Tu e ${recipientLabel} siete gia in pari questo mese. Non hai debiti aperti, sei sicuro di voler pagare?`,
+  };
+}
+
+function formatMoneyShort(amount: number): string {
+  return amount.toFixed(2);
+}
+
 function AddReimbursementSheet({
   apartment,
+  expenses,
+  reimbursements,
   members,
   currentUserId,
   onClose,
   onCreated,
 }: {
   apartment: Apartment;
+  expenses: Expense[];
+  reimbursements: Reimbursement[];
   members: Member[];
   currentUserId: string;
   onClose: () => void;
@@ -1324,6 +1385,18 @@ function AddReimbursementSheet({
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const suggestion = useMemo(
+    () =>
+      computePairwiseSuggestion(
+        members,
+        expenses,
+        reimbursements,
+        currentUserId,
+        paidTo,
+      ),
+    [members, expenses, reimbursements, currentUserId, paidTo],
+  );
 
   useEffect(() => {
     if (otherMembers.length > 0 && !otherMembers.find((m) => m.user_id === paidTo)) {
@@ -1432,6 +1505,27 @@ function AddReimbursementSheet({
               ))}
             </select>
           </label>
+
+          {suggestion ? (
+            <div
+              className={`form-message ${suggestion.type === "owed" ? "success" : suggestion.type === "warn" ? "error" : ""}`}
+              role="status"
+            >
+              {suggestion.message}
+              {suggestion.type === "owed" && suggestion.amount > 0 ? (
+                <>
+                  {" "}
+                  <button
+                    className="link-button"
+                    onClick={() => setAmount(suggestion.amount.toFixed(2))}
+                    type="button"
+                  >
+                    Usa importo suggerito ({formatMoney(suggestion.amount, apartment.currency)})
+                  </button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
 
           <label>
             Importo ({apartment.currency})
