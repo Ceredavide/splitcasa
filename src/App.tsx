@@ -72,6 +72,7 @@ export function App() {
     type: "info" | "error";
     text: string;
   } | null>(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
   // Capture ?invite= from URL on first mount, persist until we can use it.
   useEffect(() => {
@@ -100,7 +101,10 @@ export function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setIsPasswordRecovery(true);
+      }
       setSession(nextSession);
       setIsLoadingSession(false);
     });
@@ -207,6 +211,16 @@ export function App() {
 
   if (isLoadingSession) {
     return <Splash message="Controllo se sei gia dentro..." />;
+  }
+
+  if (isPasswordRecovery) {
+    return (
+      <ResetPasswordPage
+        onDone={() => {
+          setIsPasswordRecovery(false);
+        }}
+      />
+    );
   }
 
   if (!session) {
@@ -804,11 +818,12 @@ function CreateApartmentPage({
 }
 
 function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null }) {
-  const [mode, setMode] = useState<"signin" | "signup">(
+  const [mode, setMode] = useState<"signin" | "signup" | "forgot">(
     pendingInviteToken ? "signup" : "signin",
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -821,8 +836,22 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
     ? "Unisciti a SplitCasa"
     : mode === "signin"
       ? "Accedi a SplitCasa"
-      : "Crea il tuo account";
-  const buttonLabel = mode === "signin" ? "Accedi" : "Crea account";
+      : mode === "signup"
+        ? "Crea il tuo account"
+        : "Recupera l'accesso";
+  const buttonLabel =
+    mode === "signin"
+      ? "Accedi"
+      : mode === "signup"
+        ? "Crea account"
+        : "Invia link di recupero";
+
+  function changeMode(next: "signin" | "signup" | "forgot") {
+    setMode(next);
+    setError(null);
+    setMessage(null);
+    setPasswordConfirm("");
+  }
 
   useEffect(() => {
     if (!supabase || !pendingInviteToken) return;
@@ -854,6 +883,30 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
       return;
     }
 
+    if (mode === "forgot") {
+      if (!email.trim()) {
+        setError("Inserisci l'email del tuo account.");
+        return;
+      }
+
+      setIsSubmitting(true);
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+        email.trim(),
+        { redirectTo: window.location.origin },
+      );
+      setIsSubmitting(false);
+
+      if (resetError) {
+        setError(toFriendlyAuthError(resetError.message));
+        return;
+      }
+
+      setMessage(
+        "Se l'email esiste nel sistema, tra poco riceverai un messaggio con il link per impostare una nuova password.",
+      );
+      return;
+    }
+
     if (!email.trim() || !password) {
       setError("Inserisci email e password.");
       return;
@@ -861,6 +914,11 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
 
     if (password.length < 6) {
       setError("La password deve avere almeno 6 caratteri.");
+      return;
+    }
+
+    if (mode === "signup" && password !== passwordConfirm) {
+      setError("Le due password non coincidono. Riprova.");
       return;
     }
 
@@ -916,30 +974,24 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
           </p>
         </div>
 
-        <div className="auth-switch" aria-label="Scegli accesso o registrazione">
-          <button
-            className={mode === "signin" ? "active" : ""}
-            onClick={() => {
-              setMode("signin");
-              setError(null);
-              setMessage(null);
-            }}
-            type="button"
-          >
-            Accedi
-          </button>
-          <button
-            className={mode === "signup" ? "active" : ""}
-            onClick={() => {
-              setMode("signup");
-              setError(null);
-              setMessage(null);
-            }}
-            type="button"
-          >
-            Crea account
-          </button>
-        </div>
+        {mode !== "forgot" ? (
+          <div className="auth-switch" aria-label="Scegli accesso o registrazione">
+            <button
+              className={mode === "signin" ? "active" : ""}
+              onClick={() => changeMode("signin")}
+              type="button"
+            >
+              Accedi
+            </button>
+            <button
+              className={mode === "signup" ? "active" : ""}
+              onClick={() => changeMode("signup")}
+              type="button"
+            >
+              Crea account
+            </button>
+          </div>
+        ) : null}
 
         <form className="auth-form" onSubmit={handleSubmit}>
           <label>
@@ -954,10 +1006,126 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
             />
           </label>
 
+          {mode !== "forgot" ? (
+            <label>
+              Password
+              <input
+                autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Almeno 6 caratteri"
+                type="password"
+                value={password}
+              />
+            </label>
+          ) : null}
+
+          {mode === "signup" ? (
+            <label>
+              Ripeti password
+              <input
+                autoComplete="new-password"
+                onChange={(event) => setPasswordConfirm(event.target.value)}
+                placeholder="Inserisci di nuovo la stessa password"
+                type="password"
+                value={passwordConfirm}
+              />
+            </label>
+          ) : null}
+
+          {error ? <p className="form-message error">{error}</p> : null}
+          {message ? <p className="form-message success">{message}</p> : null}
+
+          <button className="button primary auth-submit" disabled={isSubmitting} type="submit">
+            {isSubmitting ? "Attendi..." : buttonLabel}
+          </button>
+        </form>
+
+        <div className="auth-extra">
+          {mode === "signin" ? (
+            <button
+              className="link-button"
+              onClick={() => changeMode("forgot")}
+              type="button"
+            >
+              Hai dimenticato la password?
+            </button>
+          ) : mode === "forgot" ? (
+            <button
+              className="link-button"
+              onClick={() => changeMode("signin")}
+              type="button"
+            >
+              Torna ad accedere
+            </button>
+          ) : null}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function ResetPasswordPage({ onDone }: { onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setMessage(null);
+
+    if (!supabase) {
+      setError("Il backend non e collegato.");
+      return;
+    }
+
+    if (password.length < 6) {
+      setError("La password deve avere almeno 6 caratteri.");
+      return;
+    }
+
+    if (password !== passwordConfirm) {
+      setError("Le due password non coincidono. Riprova.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    const { error: updateError } = await supabase.auth.updateUser({ password });
+    setIsSubmitting(false);
+
+    if (updateError) {
+      setError(updateError.message || "Non sono riuscito ad aggiornare la password.");
+      return;
+    }
+
+    setMessage("Password aggiornata. Sto entrando...");
+    setTimeout(onDone, 800);
+  }
+
+  return (
+    <main className="auth-shell">
+      <section className="auth-card" aria-labelledby="reset-title">
+        <div className="brand auth-brand">
+          <div className="mark">S</div>
+          <span>SplitCasa</span>
+        </div>
+
+        <div className="auth-copy">
+          <span className="month">Recupero password</span>
+          <h1 id="reset-title">Imposta una nuova password</h1>
+          <p className="lead">
+            Scegli la nuova password che userai per entrare in SplitCasa.
+          </p>
+        </div>
+
+        <form className="auth-form" onSubmit={handleSubmit}>
           <label>
-            Password
+            Nuova password
             <input
-              autoComplete={mode === "signin" ? "current-password" : "new-password"}
+              autoComplete="new-password"
+              autoFocus
               onChange={(event) => setPassword(event.target.value)}
               placeholder="Almeno 6 caratteri"
               type="password"
@@ -965,11 +1133,26 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
             />
           </label>
 
+          <label>
+            Ripeti la nuova password
+            <input
+              autoComplete="new-password"
+              onChange={(event) => setPasswordConfirm(event.target.value)}
+              placeholder="Inserisci di nuovo la stessa password"
+              type="password"
+              value={passwordConfirm}
+            />
+          </label>
+
           {error ? <p className="form-message error">{error}</p> : null}
           {message ? <p className="form-message success">{message}</p> : null}
 
-          <button className="button primary auth-submit" disabled={isSubmitting} type="submit">
-            {isSubmitting ? "Attendi..." : buttonLabel}
+          <button
+            className="button primary auth-submit"
+            disabled={isSubmitting}
+            type="submit"
+          >
+            {isSubmitting ? "Sto salvando..." : "Salva nuova password"}
           </button>
         </form>
       </section>

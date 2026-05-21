@@ -546,3 +546,9 @@ h1 {
 .invite-form {
   max-width: 480px;
 }
+
+.auth-extra {
+  margin-top: 14px;
+  text-align: center;
+  font-size: 13px;
+}
