@@ -105,7 +105,8 @@ The app stores personal data such as names, emails, expense descriptions, amount
 ## 8. Look and feel
 
 - **Tone:** friendly, clear, and practical.
-- **Visual style:** beautiful and polished, but still simple to use. The dashboard should feel modern and calm, with clear totals and obvious actions.
+- **Visual style:** dark mode, soft cards, tab bar navigation, and multiple focused pages. The app should feel modern, calm, and polished while staying simple to use.
+- **Main pages:** Dashboard, Spese, Rimborsi, Saldi, and Casa.
 - **Accessibility expectations:** readable on small screens, usable from phone and computer, clear form errors, sensible empty states, and enough contrast for everyday use.
 
 ## 9. Security and access control
@@ -151,10 +152,10 @@ A persistent, growing list. The agent adds a row every time a slice touches sens
 
 ## 13. Open questions
 
-- Which visual design direction should the app use?
 - Which backend service will store accounts, data, and receipt photos?
 - Which hosting setup will be used when the app is ready to publish?
 
 ## 14. Change log
 
+- 2026-05-21 - approved dark mode, tab bar, and multi-page visual direction.
 - 2026-05-21 - first confirmed specification.
