@@ -149,6 +149,7 @@ A persistent, growing list. The agent adds a row every time a slice touches sens
 | Apartment-only access | The app must prevent people outside the apartment from seeing expenses and receipts. | Experienced web developer / security-aware developer | pending |
 | Receipt photo storage | Receipt images may contain personal purchase information. | Experienced web developer / privacy-aware developer | pending |
 | Production backend and deployment | Real online data needs secure configuration before broader use. | Experienced web developer | pending |
+| Invitations via shareable link | The link acts as a bearer token: anyone who receives the link and signs in with the matching email can join the apartment. Acceptable for the original 4-roommate scope, not for public sharing. | Experienced web developer / security-aware developer | pending |
 
 ## 13. Open questions
 
@@ -159,3 +160,4 @@ A persistent, growing list. The agent adds a row every time a slice touches sens
 - 2026-05-21 - created dedicated Supabase project for SplitCasa.
 - 2026-05-21 - approved dark mode, tab bar, and multi-page visual direction.
 - 2026-05-21 - first confirmed specification.
+- 2026-05-21 - added invitation-by-link flow with email-match check on accept.
