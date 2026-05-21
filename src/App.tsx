@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { hasSupabaseConfig, supabase } from "./supabase";
 
 const pages = ["Dashboard", "Spese", "Rimborsi", "Saldi", "Casa"] as const;
+type PageId = (typeof pages)[number];
 
 const summaryCards = [
   { label: "Totale spese mese", value: "0.00", tone: "neutral" },
@@ -11,32 +12,52 @@ const summaryCards = [
   { label: "Stato mese", value: "Aperto", tone: "warn" },
 ] as const;
 
-const pageCards = [
-  {
-    title: "Spese",
-    text: "Qui comparira il registro delle spese di questo mese.",
-  },
-  {
-    title: "Rimborsi",
-    text: "Qui si vedranno i rimborsi registrati tra coinquilini.",
-  },
-  {
-    title: "Saldi",
-    text: "Qui ogni persona vedra se deve pagare o ricevere.",
-  },
-  {
-    title: "Casa",
-    text: "Qui il responsabile gestira coinquilini, inviti e chiusura del mese.",
-  },
-] as const;
-
 type Apartment = {
   id: string;
   name: string;
   currency: string;
 };
 
+type Member = {
+  user_id: string;
+  email: string;
+  role: "responsible" | "member";
+  joined_at: string;
+};
+
+type Invitation = {
+  id: string;
+  email: string;
+  token: string;
+  status: "pending" | "accepted" | "canceled";
+  created_at: string;
+};
+
 const currencyOptions = ["CHF", "EUR", "USD", "GBP"] as const;
+const PENDING_INVITE_KEY = "splitcasa.pending_invite";
+
+function buildInviteLink(token: string): string {
+  if (typeof window === "undefined") return "";
+  const url = new URL(window.location.origin);
+  url.searchParams.set("invite", token);
+  return url.toString();
+}
+
+function readInviteFromUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("invite");
+  if (token) {
+    // Clean the URL so refreshes do not re-trigger the flow.
+    params.delete("invite");
+    const cleaned =
+      window.location.pathname +
+      (params.toString() ? `?${params.toString()}` : "") +
+      window.location.hash;
+    window.history.replaceState({}, "", cleaned);
+  }
+  return token;
+}
 
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -45,6 +66,26 @@ export function App() {
   const [apartment, setApartment] = useState<Apartment | null>(null);
   const [isLoadingApartment, setIsLoadingApartment] = useState(false);
   const [apartmentLoadError, setApartmentLoadError] = useState<string | null>(null);
+
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(null);
+  const [inviteBanner, setInviteBanner] = useState<{
+    type: "info" | "error";
+    text: string;
+  } | null>(null);
+
+  // Capture ?invite= from URL on first mount, persist until we can use it.
+  useEffect(() => {
+    const fromUrl = readInviteFromUrl();
+    if (fromUrl) {
+      localStorage.setItem(PENDING_INVITE_KEY, fromUrl);
+      setPendingInviteToken(fromUrl);
+      return;
+    }
+    const stored = localStorage.getItem(PENDING_INVITE_KEY);
+    if (stored) {
+      setPendingInviteToken(stored);
+    }
+  }, []);
 
   useEffect(() => {
     if (!supabase) {
@@ -102,6 +143,50 @@ export function App() {
     void loadApartment();
   }, [session, loadApartment]);
 
+  // Auto-accept invite once the user is signed in.
+  useEffect(() => {
+    if (!supabase || !session || !pendingInviteToken) return;
+
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase.rpc("accept_invitation", {
+        p_token: pendingInviteToken,
+      });
+
+      if (cancelled) return;
+
+      localStorage.removeItem(PENDING_INVITE_KEY);
+      setPendingInviteToken(null);
+
+      if (error) {
+        setInviteBanner({
+          type: "error",
+          text: `Non sono riuscito a usare l'invito: ${friendlyInviteError(error.message)}`,
+        });
+        return;
+      }
+
+      const acceptedApartment = Array.isArray(data) ? data[0] : data;
+      if (acceptedApartment) {
+        setApartment({
+          id: acceptedApartment.id,
+          name: acceptedApartment.name,
+          currency: acceptedApartment.currency,
+        });
+        setInviteBanner({
+          type: "info",
+          text: `Sei entrato in ${acceptedApartment.name}.`,
+        });
+      } else {
+        void loadApartment();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session, pendingInviteToken, loadApartment]);
+
   if (!hasSupabaseConfig) {
     return (
       <main className="auth-shell">
@@ -125,7 +210,7 @@ export function App() {
   }
 
   if (!session) {
-    return <AuthPage />;
+    return <AuthPage pendingInviteToken={pendingInviteToken} />;
   }
 
   if (isLoadingApartment) {
@@ -163,7 +248,14 @@ export function App() {
     );
   }
 
-  return <Dashboard apartment={apartment} session={session} />;
+  return (
+    <HouseShell
+      apartment={apartment}
+      session={session}
+      banner={inviteBanner}
+      onDismissBanner={() => setInviteBanner(null)}
+    />
+  );
 }
 
 function Splash({ message }: { message: string }) {
@@ -180,7 +272,19 @@ function Splash({ message }: { message: string }) {
   );
 }
 
-function Dashboard({ apartment, session }: { apartment: Apartment; session: Session }) {
+function HouseShell({
+  apartment,
+  session,
+  banner,
+  onDismissBanner,
+}: {
+  apartment: Apartment;
+  session: Session;
+  banner: { type: "info" | "error"; text: string } | null;
+  onDismissBanner: () => void;
+}) {
+  const [activePage, setActivePage] = useState<PageId>("Dashboard");
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -202,84 +306,368 @@ function Dashboard({ apartment, session }: { apartment: Apartment; session: Sess
       </header>
 
       <nav className="tabs" aria-label="Navigazione principale">
-        {pages.map((page, index) => (
-          <button className={`tab ${index === 0 ? "active" : ""}`} key={page} type="button">
-            {page}
-          </button>
-        ))}
+        {pages.map((page) => {
+          const isActive = page === activePage;
+          const isImplemented = page === "Dashboard" || page === "Casa";
+          return (
+            <button
+              className={`tab ${isActive ? "active" : ""}`}
+              disabled={!isImplemented}
+              key={page}
+              onClick={() => isImplemented && setActivePage(page)}
+              type="button"
+            >
+              {page}
+            </button>
+          );
+        })}
       </nav>
 
-      <section className="layout" aria-label="Dashboard del mese">
-        <div>
-          <div className="panel">
-            <div className="month">{apartment.name} - mese corrente</div>
-            <h1>Conti di casa chiari, divisi in pagine semplici.</h1>
-            <p className="lead">
-              Benvenuto in <strong>{apartment.name}</strong>. Da qui potrai aggiungere le
-              prime spese, registrare rimborsi e vedere i saldi. Valuta: {apartment.currency}.
-            </p>
+      {banner ? (
+        <div
+          className={`form-message ${banner.type === "error" ? "error" : "success"}`}
+          role="status"
+          style={{ margin: "0 0 16px" }}
+        >
+          {banner.text}{" "}
+          <button className="link-button" onClick={onDismissBanner} type="button">
+            Chiudi
+          </button>
+        </div>
+      ) : null}
 
-            <div className="actions">
-              <button className="button primary" type="button" disabled>
-                + Aggiungi spesa
-              </button>
-              <button className="button secondary" type="button" disabled>
-                Registra rimborso
-              </button>
-            </div>
+      {activePage === "Dashboard" ? (
+        <DashboardView apartment={apartment} />
+      ) : activePage === "Casa" ? (
+        <HousePage apartment={apartment} currentUserId={session.user.id} />
+      ) : null}
+    </main>
+  );
+}
 
-            <div className="stats">
-              {summaryCards.map((card) => {
-                const isMoney =
-                  card.label === "Totale spese mese" || card.label === "Il tuo saldo";
-                return (
-                  <article className="card" key={card.label}>
-                    <div className="label">{card.label}</div>
-                    <div className={`value ${card.tone}`}>
-                      {isMoney ? `${apartment.currency} ${card.value}` : card.value}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+function DashboardView({ apartment }: { apartment: Apartment }) {
+  return (
+    <section className="layout" aria-label="Dashboard del mese">
+      <div>
+        <div className="panel">
+          <div className="month">{apartment.name} - mese corrente</div>
+          <h1>Conti di casa chiari, divisi in pagine semplici.</h1>
+          <p className="lead">
+            Benvenuto in <strong>{apartment.name}</strong>. Da qui potrai aggiungere le
+            prime spese, registrare rimborsi e vedere i saldi. Valuta:{" "}
+            {apartment.currency}.
+          </p>
+
+          <div className="actions">
+            <button className="button primary" type="button" disabled>
+              + Aggiungi spesa
+            </button>
+            <button className="button secondary" type="button" disabled>
+              Registra rimborso
+            </button>
           </div>
 
-          <section className="pages" aria-label="Pagine previste">
-            <h2>Pagine principali</h2>
-            <div className="page-grid">
-              {pageCards.map((page) => (
-                <article className="page-card" key={page.title}>
-                  <span className="badge">{page.title}</span>
-                  <strong>{page.title}</strong>
-                  <p>{page.text}</p>
+          <div className="stats">
+            {summaryCards.map((card) => {
+              const isMoney =
+                card.label === "Totale spese mese" || card.label === "Il tuo saldo";
+              return (
+                <article className="card" key={card.label}>
+                  <div className="label">{card.label}</div>
+                  <div className={`value ${card.tone}`}>
+                    {isMoney ? `${apartment.currency} ${card.value}` : card.value}
+                  </div>
                 </article>
-              ))}
-            </div>
-          </section>
+              );
+            })}
+          </div>
         </div>
+      </div>
 
-        <aside className="stack" aria-label="Stato iniziale">
-          <section className="list">
-            <h2>Ultime spese</h2>
-            <div className="empty-state">
-              <strong>Nessuna spesa ancora</strong>
-              <p>
-                Quando aggiungerete la prima spesa, comparira qui con categoria, persona e
-                importo.
-              </p>
-            </div>
+      <aside className="stack" aria-label="Stato iniziale">
+        <section className="list">
+          <h2>Ultime spese</h2>
+          <div className="empty-state">
+            <strong>Nessuna spesa ancora</strong>
+            <p>
+              Quando aggiungerete la prima spesa, comparira qui con categoria, persona e
+              importo.
+            </p>
+          </div>
+        </section>
+
+        <section className="list">
+          <h2>Saldi rapidi</h2>
+          <div className="empty-state">
+            <strong>Saldi non disponibili</strong>
+            <p>I saldi verranno calcolati quando ci saranno spese o rimborsi nel mese.</p>
+          </div>
+        </section>
+      </aside>
+    </section>
+  );
+}
+
+function HousePage({
+  apartment,
+  currentUserId,
+}: {
+  apartment: Apartment;
+  currentUserId: string;
+}) {
+  const [members, setMembers] = useState<Member[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  const currentMember = useMemo(
+    () => members.find((m) => m.user_id === currentUserId) ?? null,
+    [members, currentUserId],
+  );
+  const isResponsible = currentMember?.role === "responsible";
+
+  const refresh = useCallback(async () => {
+    if (!supabase) return;
+    setIsLoading(true);
+    setLoadError(null);
+
+    const [membersRes, invitesRes] = await Promise.all([
+      supabase.rpc("list_apartment_members"),
+      supabase
+        .from("apartment_invitations")
+        .select("id, email, token, status, created_at")
+        .eq("apartment_id", apartment.id)
+        .order("created_at", { ascending: false }),
+    ]);
+
+    setIsLoading(false);
+
+    if (membersRes.error) {
+      setLoadError("Non sono riuscito a leggere i coinquilini.");
+      return;
+    }
+    setMembers((membersRes.data ?? []) as Member[]);
+
+    // Invitations are RLS-restricted to the responsible: a member sees nothing,
+    // which is the intended behavior.
+    if (!invitesRes.error) {
+      setInvitations((invitesRes.data ?? []) as Invitation[]);
+    } else {
+      setInvitations([]);
+    }
+  }, [apartment.id]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return (
+    <section className="layout" aria-label="Casa">
+      <div>
+        <div className="panel">
+          <div className="month">{apartment.name}</div>
+          <h1>La tua casa</h1>
+          <p className="lead">
+            Gestisci coinquilini e inviti. Massimo 4 persone per appartamento.
+          </p>
+
+          <section className="house-block" aria-label="Coinquilini attuali">
+            <h2>Coinquilini ({members.length}/4)</h2>
+            {loadError ? <p className="form-message error">{loadError}</p> : null}
+            {isLoading ? (
+              <p className="form-message">Caricamento...</p>
+            ) : members.length === 0 ? (
+              <p className="form-message">Nessun coinquilino ancora.</p>
+            ) : (
+              <ul className="house-list">
+                {members.map((m) => (
+                  <li className="house-row" key={m.user_id}>
+                    <div>
+                      <strong>{m.email}</strong>
+                      <span className="role-badge">
+                        {m.role === "responsible" ? "Responsabile" : "Coinquilino"}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
-          <section className="list">
-            <h2>Saldi rapidi</h2>
-            <div className="empty-state">
-              <strong>Saldi non disponibili</strong>
-              <p>I saldi verranno calcolati quando ci saranno spese o rimborsi nel mese.</p>
-            </div>
-          </section>
-        </aside>
-      </section>
-    </main>
+          {isResponsible ? (
+            <>
+              <InviteForm
+                apartmentName={apartment.name}
+                onInvited={() => void refresh()}
+              />
+
+              <section className="house-block" aria-label="Inviti">
+                <h2>Inviti</h2>
+                {invitations.length === 0 ? (
+                  <p className="form-message">Nessun invito ancora.</p>
+                ) : (
+                  <ul className="house-list">
+                    {invitations.map((inv) => (
+                      <InvitationRow
+                        invitation={inv}
+                        key={inv.id}
+                        onChanged={() => void refresh()}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </>
+          ) : (
+            <p className="form-message" style={{ marginTop: 16 }}>
+              Solo il responsabile della casa puo invitare nuovi coinquilini.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function InviteForm({
+  apartmentName,
+  onInvited,
+}: {
+  apartmentName: string;
+  onInvited: () => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setSuccess(null);
+
+    if (!supabase) {
+      setError("Il backend non e collegato.");
+      return;
+    }
+
+    const clean = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      setError("Inserisci un'email valida.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    const { data, error: rpcError } = await supabase.rpc("create_invitation", {
+      p_email: clean,
+    });
+    setIsSubmitting(false);
+
+    if (rpcError) {
+      setError(friendlyInviteError(rpcError.message));
+      return;
+    }
+
+    const created = Array.isArray(data) ? data[0] : data;
+    if (created?.token) {
+      setSuccess(`Invito creato per ${clean}. Copia il link e mandalo a ${apartmentName}.`);
+    }
+    setEmail("");
+    onInvited();
+  }
+
+  return (
+    <section className="house-block" aria-label="Crea un invito">
+      <h2>Invita un coinquilino</h2>
+      <form className="auth-form invite-form" onSubmit={handleSubmit}>
+        <label>
+          Email del coinquilino
+          <input
+            inputMode="email"
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="nome@email.com"
+            type="email"
+            value={email}
+          />
+        </label>
+
+        {error ? <p className="form-message error">{error}</p> : null}
+        {success ? <p className="form-message success">{success}</p> : null}
+
+        <button
+          className="button primary auth-submit"
+          disabled={isSubmitting}
+          type="submit"
+        >
+          {isSubmitting ? "Sto creando..." : "Crea invito"}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function InvitationRow({
+  invitation,
+  onChanged,
+}: {
+  invitation: Invitation;
+  onChanged: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const link = buildInviteLink(invitation.token);
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Fallback if clipboard API is blocked.
+      window.prompt("Copia il link manualmente:", link);
+    }
+  }
+
+  async function cancel() {
+    if (!supabase) return;
+    if (!window.confirm("Annullare questo invito? Il link non funzionera piu.")) return;
+    setBusy(true);
+    await supabase.rpc("cancel_invitation", { p_invitation_id: invitation.id });
+    setBusy(false);
+    onChanged();
+  }
+
+  const statusLabel =
+    invitation.status === "pending"
+      ? "In attesa"
+      : invitation.status === "accepted"
+        ? "Accettato"
+        : "Annullato";
+
+  return (
+    <li className="house-row">
+      <div className="invite-row">
+        <div>
+          <strong>{invitation.email}</strong>
+          <span className={`role-badge status-${invitation.status}`}>{statusLabel}</span>
+        </div>
+        {invitation.status === "pending" ? (
+          <div className="invite-actions">
+            <button className="button secondary small" onClick={copyLink} type="button">
+              {copied ? "Copiato!" : "Copia link"}
+            </button>
+            <button
+              className="link-button"
+              disabled={busy}
+              onClick={() => void cancel()}
+              type="button"
+            >
+              Annulla
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </li>
   );
 }
 
@@ -415,16 +803,46 @@ function CreateApartmentPage({
   );
 }
 
-function AuthPage() {
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null }) {
+  const [mode, setMode] = useState<"signin" | "signup">(
+    pendingInviteToken ? "signup" : "signin",
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [invitePreview, setInvitePreview] = useState<{
+    apartmentName: string;
+    email: string;
+  } | null>(null);
 
-  const title = mode === "signin" ? "Accedi a SplitCasa" : "Crea il tuo account";
+  const title = pendingInviteToken
+    ? "Unisciti a SplitCasa"
+    : mode === "signin"
+      ? "Accedi a SplitCasa"
+      : "Crea il tuo account";
   const buttonLabel = mode === "signin" ? "Accedi" : "Crea account";
+
+  useEffect(() => {
+    if (!supabase || !pendingInviteToken) return;
+    let cancelled = false;
+    (async () => {
+      const { data, error: rpcError } = await supabase.rpc("peek_invitation", {
+        p_token: pendingInviteToken,
+      });
+      if (cancelled) return;
+      if (rpcError) return;
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row?.status === "pending") {
+        setInvitePreview({ apartmentName: row.apartment_name, email: row.email });
+        setEmail(row.email);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingInviteToken]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -448,15 +866,17 @@ function AuthPage() {
 
     setIsSubmitting(true);
 
+    const redirectUrl = pendingInviteToken
+      ? `${window.location.origin}?invite=${pendingInviteToken}`
+      : window.location.origin;
+
     const result =
       mode === "signin"
         ? await supabase.auth.signInWithPassword({ email, password })
         : await supabase.auth.signUp({
             email,
             password,
-            options: {
-              emailRedirectTo: window.location.origin,
-            },
+            options: { emailRedirectTo: redirectUrl },
           });
 
     setIsSubmitting(false);
@@ -485,10 +905,14 @@ function AuthPage() {
         </div>
 
         <div className="auth-copy">
-          <span className="month">Accesso coinquilini</span>
+          <span className="month">
+            {pendingInviteToken ? "Hai un invito" : "Accesso coinquilini"}
+          </span>
           <h1 id="auth-title">{title}</h1>
           <p className="lead">
-            Entra con email e password. Dopo l'accesso arriverai alla dashboard del mese.
+            {invitePreview
+              ? `${invitePreview.apartmentName} ti aspetta. Accedi o crea il tuo account per entrare.`
+              : "Entra con email e password. Dopo l'accesso arriverai alla dashboard del mese."}
           </p>
         </div>
 
@@ -569,4 +993,23 @@ function toFriendlyAuthError(message: string) {
   }
 
   return message || "Qualcosa non ha funzionato. Riprova tra poco.";
+}
+
+function friendlyInviteError(message: string) {
+  const lower = message.toLowerCase();
+  if (lower.includes("house is full")) return "La casa e gia al massimo di 4 persone.";
+  if (lower.includes("already in the house"))
+    return "Questa persona e gia in casa.";
+  if (lower.includes("invalid email")) return "L'email non sembra valida.";
+  if (lower.includes("only the house responsible"))
+    return "Solo il responsabile della casa puo invitare.";
+  if (lower.includes("invitation already used"))
+    return "Questo invito e gia stato usato da un'altra persona.";
+  if (lower.includes("invitation canceled"))
+    return "Questo invito e stato annullato.";
+  if (lower.includes("invitation not found"))
+    return "Questo link non e piu valido.";
+  if (lower.includes("this invitation is for"))
+    return "Questo invito non e per questo account. Apri il link con l'email a cui era stato inviato.";
+  return message || "Qualcosa non ha funzionato. Riprova.";
 }

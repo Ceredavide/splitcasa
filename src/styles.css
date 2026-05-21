@@ -460,3 +460,89 @@ h1 {
     padding: 20px;
   }
 }
+
+/* Casa page */
+.house-block {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.house-block h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+}
+
+.house-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.house-row {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+}
+
+.house-row strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.role-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--mint);
+  color: var(--green);
+}
+
+.role-badge.status-pending {
+  background: rgba(246, 195, 109, 0.18);
+  color: var(--amber);
+}
+
+.role-badge.status-accepted {
+  background: var(--mint);
+  color: var(--green);
+}
+
+.role-badge.status-canceled {
+  background: rgba(255, 140, 118, 0.18);
+  color: #ffb2a2;
+}
+
+.invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.invite-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.button.small {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.invite-form {
+  max-width: 480px;
+}
