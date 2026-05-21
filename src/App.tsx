@@ -5,13 +5,6 @@ import { hasSupabaseConfig, supabase } from "./supabase";
 const pages = ["Dashboard", "Spese", "Rimborsi", "Saldi", "Casa"] as const;
 type PageId = (typeof pages)[number];
 
-const summaryCards = [
-  { label: "Totale spese mese", value: "0.00", tone: "neutral" },
-  { label: "Il tuo saldo", value: "0.00", tone: "good" },
-  { label: "Rimborsi registrati", value: "0", tone: "neutral" },
-  { label: "Stato mese", value: "Aperto", tone: "warn" },
-] as const;
-
 type Apartment = {
   id: string;
   name: string;
@@ -32,6 +25,64 @@ type Invitation = {
   status: "pending" | "accepted" | "canceled";
   created_at: string;
 };
+
+const EXPENSE_CATEGORIES = [
+  "Spesa alimentare",
+  "Casa & bollette",
+  "Pulizie & detersivi",
+  "Ristorante & fuori casa",
+  "Manutenzione",
+  "Altro",
+] as const;
+
+type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+const CATEGORY_INITIAL: Record<ExpenseCategory, string> = {
+  "Spesa alimentare": "Sp",
+  "Casa & bollette": "Ca",
+  "Pulizie & detersivi": "Pu",
+  "Ristorante & fuori casa": "Ri",
+  Manutenzione: "Ma",
+  Altro: "Al",
+};
+
+type ExpenseSplit = { user_id: string; share_amount: number };
+
+type Expense = {
+  id: string;
+  apartment_id: string;
+  paid_by: string;
+  title: string;
+  amount: number;
+  category: ExpenseCategory;
+  expense_date: string;
+  created_at: string;
+  expense_splits: ExpenseSplit[];
+};
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function startOfMonthIso(reference: Date = new Date()): string {
+  const d = new Date(reference.getFullYear(), reference.getMonth(), 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function endOfMonthIso(reference: Date = new Date()): string {
+  const d = new Date(reference.getFullYear(), reference.getMonth() + 1, 0);
+  return d.toISOString().slice(0, 10);
+}
+
+function formatMoney(amount: number, currency: string): string {
+  const fixed = amount.toFixed(2);
+  return `${currency} ${fixed}`;
+}
+
+function formatExpenseDate(iso: string): string {
+  const d = new Date(`${iso}T00:00:00`);
+  return d.toLocaleDateString("it-IT", { day: "2-digit", month: "short" });
+}
 
 const currencyOptions = ["CHF", "EUR", "USD", "GBP"] as const;
 const PENDING_INVITE_KEY = "splitcasa.pending_invite";
@@ -298,6 +349,48 @@ function HouseShell({
   onDismissBanner: () => void;
 }) {
   const [activePage, setActivePage] = useState<PageId>("Dashboard");
+  const [members, setMembers] = useState<Member[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [isAddOpen, setIsAddOpen] = useState(false);
+
+  const refreshMembers = useCallback(async () => {
+    if (!supabase) return;
+    const { data, error } = await supabase.rpc("list_apartment_members");
+    if (!error) {
+      setMembers((data ?? []) as Member[]);
+    }
+  }, []);
+
+  const refreshExpenses = useCallback(async () => {
+    if (!supabase) return;
+    const { data, error } = await supabase
+      .from("expenses")
+      .select(
+        "id, apartment_id, paid_by, title, amount, category, expense_date, created_at, expense_splits(user_id, share_amount)",
+      )
+      .gte("expense_date", startOfMonthIso())
+      .lte("expense_date", endOfMonthIso())
+      .order("expense_date", { ascending: false })
+      .order("created_at", { ascending: false });
+
+    if (!error) {
+      setExpenses(
+        ((data ?? []) as unknown as Expense[]).map((e) => ({
+          ...e,
+          amount: Number(e.amount),
+          expense_splits: (e.expense_splits ?? []).map((s) => ({
+            ...s,
+            share_amount: Number(s.share_amount),
+          })),
+        })),
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMembers();
+    void refreshExpenses();
+  }, [refreshMembers, refreshExpenses]);
 
   return (
     <main className="shell">
@@ -322,7 +415,8 @@ function HouseShell({
       <nav className="tabs" aria-label="Navigazione principale">
         {pages.map((page) => {
           const isActive = page === activePage;
-          const isImplemented = page === "Dashboard" || page === "Casa";
+          const isImplemented =
+            page === "Dashboard" || page === "Casa" || page === "Spese";
           return (
             <button
               className={`tab ${isActive ? "active" : ""}`}
@@ -351,15 +445,68 @@ function HouseShell({
       ) : null}
 
       {activePage === "Dashboard" ? (
-        <DashboardView apartment={apartment} />
+        <DashboardView
+          apartment={apartment}
+          members={members}
+          expenses={expenses}
+          currentUserId={session.user.id}
+          onAddExpense={() => setIsAddOpen(true)}
+        />
+      ) : activePage === "Spese" ? (
+        <SpesePage
+          apartment={apartment}
+          members={members}
+          expenses={expenses}
+          onAddExpense={() => setIsAddOpen(true)}
+        />
       ) : activePage === "Casa" ? (
-        <HousePage apartment={apartment} currentUserId={session.user.id} />
+        <HousePage
+          apartment={apartment}
+          members={members}
+          currentUserId={session.user.id}
+          onMembersChanged={refreshMembers}
+        />
+      ) : null}
+
+      {isAddOpen ? (
+        <AddExpenseSheet
+          apartment={apartment}
+          members={members}
+          currentUserId={session.user.id}
+          onClose={() => setIsAddOpen(false)}
+          onCreated={() => {
+            setIsAddOpen(false);
+            void refreshExpenses();
+          }}
+        />
       ) : null}
     </main>
   );
 }
 
-function DashboardView({ apartment }: { apartment: Apartment }) {
+function DashboardView({
+  apartment,
+  members,
+  expenses,
+  currentUserId,
+  onAddExpense,
+}: {
+  apartment: Apartment;
+  members: Member[];
+  expenses: Expense[];
+  currentUserId: string;
+  onAddExpense: () => void;
+}) {
+  const totals = useMemo(
+    () => computeMonthlyTotals(expenses, currentUserId),
+    [expenses, currentUserId],
+  );
+
+  const recentExpenses = expenses.slice(0, 5);
+
+  const balanceTone =
+    totals.myBalance > 0 ? "good" : totals.myBalance < 0 ? "warn" : "neutral";
+
   return (
     <section className="layout" aria-label="Dashboard del mese">
       <div>
@@ -367,13 +514,16 @@ function DashboardView({ apartment }: { apartment: Apartment }) {
           <div className="month">{apartment.name} - mese corrente</div>
           <h1>Conti di casa chiari, divisi in pagine semplici.</h1>
           <p className="lead">
-            Benvenuto in <strong>{apartment.name}</strong>. Da qui potrai aggiungere le
-            prime spese, registrare rimborsi e vedere i saldi. Valuta:{" "}
-            {apartment.currency}.
+            Benvenuto in <strong>{apartment.name}</strong>. Aggiungi le spese del
+            mese e vedi quanto avete speso insieme.
           </p>
 
           <div className="actions">
-            <button className="button primary" type="button" disabled>
+            <button
+              className="button primary"
+              onClick={onAddExpense}
+              type="button"
+            >
               + Aggiungi spesa
             </button>
             <button className="button secondary" type="button" disabled>
@@ -382,54 +532,373 @@ function DashboardView({ apartment }: { apartment: Apartment }) {
           </div>
 
           <div className="stats">
-            {summaryCards.map((card) => {
-              const isMoney =
-                card.label === "Totale spese mese" || card.label === "Il tuo saldo";
-              return (
-                <article className="card" key={card.label}>
-                  <div className="label">{card.label}</div>
-                  <div className={`value ${card.tone}`}>
-                    {isMoney ? `${apartment.currency} ${card.value}` : card.value}
-                  </div>
-                </article>
-              );
-            })}
+            <article className="card">
+              <div className="label">Totale spese mese</div>
+              <div className="value neutral">
+                {formatMoney(totals.total, apartment.currency)}
+              </div>
+            </article>
+            <article className="card">
+              <div className="label">Il tuo saldo</div>
+              <div className={`value ${balanceTone}`}>
+                {totals.myBalance >= 0 ? "+" : ""}
+                {formatMoney(totals.myBalance, apartment.currency)}
+              </div>
+            </article>
+            <article className="card">
+              <div className="label">Spese del mese</div>
+              <div className="value neutral">{expenses.length}</div>
+            </article>
+            <article className="card">
+              <div className="label">Stato mese</div>
+              <div className="value warn">Aperto</div>
+            </article>
           </div>
         </div>
       </div>
 
-      <aside className="stack" aria-label="Stato iniziale">
+      <aside className="stack" aria-label="Ultime spese">
         <section className="list">
           <h2>Ultime spese</h2>
-          <div className="empty-state">
-            <strong>Nessuna spesa ancora</strong>
-            <p>
-              Quando aggiungerete la prima spesa, comparira qui con categoria, persona e
-              importo.
-            </p>
-          </div>
-        </section>
-
-        <section className="list">
-          <h2>Saldi rapidi</h2>
-          <div className="empty-state">
-            <strong>Saldi non disponibili</strong>
-            <p>I saldi verranno calcolati quando ci saranno spese o rimborsi nel mese.</p>
-          </div>
+          {recentExpenses.length === 0 ? (
+            <div className="empty-state">
+              <strong>Nessuna spesa ancora</strong>
+              <p>
+                Premi "+ Aggiungi spesa" per registrare la prima spesa del mese.
+              </p>
+            </div>
+          ) : (
+            <div className="expense-cards">
+              {recentExpenses.map((expense) => (
+                <ExpenseCard
+                  apartment={apartment}
+                  expense={expense}
+                  key={expense.id}
+                  members={members}
+                />
+              ))}
+            </div>
+          )}
         </section>
       </aside>
     </section>
   );
 }
 
-function HousePage({
+function SpesePage({
   apartment,
-  currentUserId,
+  members,
+  expenses,
+  onAddExpense,
 }: {
   apartment: Apartment;
-  currentUserId: string;
+  members: Member[];
+  expenses: Expense[];
+  onAddExpense: () => void;
 }) {
-  const [members, setMembers] = useState<Member[]>([]);
+  return (
+    <section className="layout layout-single" aria-label="Spese del mese">
+      <div>
+        <div className="panel">
+          <div className="month">{apartment.name} - spese del mese</div>
+          <h1>Spese di questo mese</h1>
+          <p className="lead">
+            Vedi tutte le spese del mese corrente. Le spese si dividono in parti
+            uguali tra i {members.length || "?"} coinquilini.
+          </p>
+
+          <div className="actions">
+            <button
+              className="button primary"
+              onClick={onAddExpense}
+              type="button"
+            >
+              + Aggiungi spesa
+            </button>
+          </div>
+
+          {expenses.length === 0 ? (
+            <div className="empty-state" style={{ marginTop: 16 }}>
+              <strong>Nessuna spesa ancora</strong>
+              <p>Aggiungi la prima spesa per vederla apparire qui.</p>
+            </div>
+          ) : (
+            <div className="expense-cards" style={{ marginTop: 20 }}>
+              {expenses.map((expense) => (
+                <ExpenseCard
+                  apartment={apartment}
+                  expense={expense}
+                  key={expense.id}
+                  members={members}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ExpenseCard({
+  apartment,
+  expense,
+  members,
+}: {
+  apartment: Apartment;
+  expense: Expense;
+  members: Member[];
+}) {
+  const payer = members.find((m) => m.user_id === expense.paid_by);
+  const payerLabel = payer ? memberShortName(payer) : "Sconosciuto";
+
+  return (
+    <article className="expense-card">
+      <div
+        className="expense-avatar"
+        aria-hidden="true"
+        title={expense.category}
+      >
+        {CATEGORY_INITIAL[expense.category] ?? "?"}
+      </div>
+      <div className="expense-body">
+        <div className="expense-title-row">
+          <strong className="expense-title">{expense.title}</strong>
+          <span className="expense-amount">
+            {formatMoney(expense.amount, apartment.currency)}
+          </span>
+        </div>
+        <div className="expense-meta">
+          <span className="expense-category">{expense.category}</span>
+          <span className="expense-dot">·</span>
+          <span>Pagato da {payerLabel}</span>
+          <span className="expense-dot">·</span>
+          <span>{formatExpenseDate(expense.expense_date)}</span>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function AddExpenseSheet({
+  apartment,
+  members,
+  currentUserId,
+  onClose,
+  onCreated,
+}: {
+  apartment: Apartment;
+  members: Member[];
+  currentUserId: string;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [amount, setAmount] = useState("");
+  const [category, setCategory] = useState<ExpenseCategory>("Spesa alimentare");
+  const [expenseDate, setExpenseDate] = useState(todayIso());
+  const [paidBy, setPaidBy] = useState(currentUserId);
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (members.length > 0 && !members.find((m) => m.user_id === paidBy)) {
+      setPaidBy(currentUserId);
+    }
+  }, [members, paidBy, currentUserId]);
+
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+
+    if (!supabase) {
+      setError("Il backend non e collegato.");
+      return;
+    }
+
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      setError("Dai un titolo alla spesa (es. Spesa Coop di lunedi).");
+      return;
+    }
+
+    const numericAmount = Number(amount.replace(",", "."));
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setError("L'importo deve essere un numero maggiore di zero.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    const { error: rpcError } = await supabase.rpc("create_expense", {
+      p_title: trimmedTitle,
+      p_amount: numericAmount.toFixed(2),
+      p_category: category,
+      p_expense_date: expenseDate,
+      p_paid_by: paidBy,
+    });
+    setIsSubmitting(false);
+
+    if (rpcError) {
+      setError(rpcError.message || "Non sono riuscito a salvare la spesa.");
+      return;
+    }
+
+    onCreated();
+  }
+
+  return (
+    <div className="sheet-backdrop" onClick={onClose} role="presentation">
+      <div
+        aria-labelledby="add-expense-title"
+        className="sheet"
+        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+      >
+        <div className="sheet-header">
+          <h2 id="add-expense-title">Aggiungi una spesa</h2>
+          <button
+            aria-label="Chiudi"
+            className="link-button"
+            onClick={onClose}
+            type="button"
+          >
+            Chiudi
+          </button>
+        </div>
+
+        <form className="auth-form" onSubmit={handleSubmit}>
+          <label>
+            Titolo
+            <input
+              autoFocus
+              maxLength={120}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="Es. Spesa Coop di lunedi"
+              type="text"
+              value={title}
+            />
+          </label>
+
+          <label>
+            Importo ({apartment.currency})
+            <input
+              inputMode="decimal"
+              onChange={(event) => setAmount(event.target.value)}
+              placeholder="0.00"
+              type="text"
+              value={amount}
+            />
+          </label>
+
+          <label>
+            Categoria
+            <select
+              onChange={(event) =>
+                setCategory(event.target.value as ExpenseCategory)
+              }
+              value={category}
+            >
+              {EXPENSE_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            Data
+            <input
+              max={todayIso()}
+              onChange={(event) => setExpenseDate(event.target.value)}
+              type="date"
+              value={expenseDate}
+            />
+          </label>
+
+          <label>
+            Chi ha pagato
+            <select
+              onChange={(event) => setPaidBy(event.target.value)}
+              value={paidBy}
+            >
+              {members.map((m) => (
+                <option key={m.user_id} value={m.user_id}>
+                  {memberShortName(m)}
+                  {m.user_id === currentUserId ? " (tu)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <p className="form-message">
+            La spesa verra divisa in parti uguali tra i {members.length}{" "}
+            coinquilini attuali.
+          </p>
+
+          {error ? <p className="form-message error">{error}</p> : null}
+
+          <button
+            className="button primary auth-submit"
+            disabled={isSubmitting}
+            type="submit"
+          >
+            {isSubmitting ? "Sto salvando..." : "Salva spesa"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function memberShortName(member: Member): string {
+  // Use the local part of the email as a short label until we add display names.
+  const at = member.email.indexOf("@");
+  if (at <= 0) return member.email;
+  return member.email.slice(0, at);
+}
+
+function computeMonthlyTotals(expenses: Expense[], currentUserId: string) {
+  let total = 0;
+  let myPaid = 0;
+  let myShare = 0;
+  for (const expense of expenses) {
+    total += expense.amount;
+    if (expense.paid_by === currentUserId) {
+      myPaid += expense.amount;
+    }
+    for (const split of expense.expense_splits) {
+      if (split.user_id === currentUserId) {
+        myShare += split.share_amount;
+      }
+    }
+  }
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return {
+    total: round(total),
+    myBalance: round(myPaid - myShare),
+  };
+}
+
+function HousePage({
+  apartment,
+  members,
+  currentUserId,
+  onMembersChanged,
+}: {
+  apartment: Apartment;
+  members: Member[];
+  currentUserId: string;
+  onMembersChanged: () => void;
+}) {
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -445,22 +914,13 @@ function HousePage({
     setIsLoading(true);
     setLoadError(null);
 
-    const [membersRes, invitesRes] = await Promise.all([
-      supabase.rpc("list_apartment_members"),
-      supabase
-        .from("apartment_invitations")
-        .select("id, email, token, status, created_at")
-        .eq("apartment_id", apartment.id)
-        .order("created_at", { ascending: false }),
-    ]);
+    const invitesRes = await supabase
+      .from("apartment_invitations")
+      .select("id, email, token, status, created_at")
+      .eq("apartment_id", apartment.id)
+      .order("created_at", { ascending: false });
 
     setIsLoading(false);
-
-    if (membersRes.error) {
-      setLoadError("Non sono riuscito a leggere i coinquilini.");
-      return;
-    }
-    setMembers((membersRes.data ?? []) as Member[]);
 
     // Invitations are RLS-restricted to the responsible: a member sees nothing,
     // which is the intended behavior.
@@ -469,7 +929,9 @@ function HousePage({
     } else {
       setInvitations([]);
     }
-  }, [apartment.id]);
+
+    onMembersChanged();
+  }, [apartment.id, onMembersChanged]);
 
   useEffect(() => {
     void refresh();

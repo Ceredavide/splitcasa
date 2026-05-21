@@ -552,3 +552,143 @@ h1 {
   text-align: center;
   font-size: 13px;
 }
+
+/* Expense cards */
+.expense-cards {
+  display: grid;
+  gap: 12px;
+}
+
+.expense-card {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 14px;
+  align-items: center;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: var(--shadow);
+}
+
+.expense-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--mint);
+  color: var(--green);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+}
+
+.expense-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.expense-title-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.expense-title {
+  color: var(--ink);
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.expense-amount {
+  font-weight: 800;
+  color: var(--deep);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.expense-meta {
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.expense-dot {
+  opacity: 0.5;
+}
+
+.expense-category {
+  color: var(--deep);
+}
+
+.layout-single {
+  grid-template-columns: 1fr;
+}
+
+/* Bottom sheet / modal */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 14, 11, 0.65);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 50;
+  padding: 0;
+  animation: backdropIn 0.18s ease-out;
+}
+
+.sheet {
+  width: min(560px, 100%);
+  background: linear-gradient(160deg, #182622 0%, #101a16 100%);
+  border-radius: 22px 22px 0 0;
+  padding: 22px 22px 30px;
+  border: 1px solid var(--line);
+  border-bottom: none;
+  box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.55);
+  animation: sheetIn 0.24s ease-out;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.sheet-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+@media (min-width: 640px) {
+  .sheet-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+  .sheet {
+    border-radius: 22px;
+    border: 1px solid var(--line);
+  }
+}
+
+@keyframes sheetIn {
+  from { transform: translateY(40px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes backdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
