@@ -416,7 +416,10 @@ function HouseShell({
         {pages.map((page) => {
           const isActive = page === activePage;
           const isImplemented =
-            page === "Dashboard" || page === "Casa" || page === "Spese";
+            page === "Dashboard" ||
+            page === "Casa" ||
+            page === "Spese" ||
+            page === "Saldi";
           return (
             <button
               className={`tab ${isActive ? "active" : ""}`}
@@ -458,6 +461,13 @@ function HouseShell({
           members={members}
           expenses={expenses}
           onAddExpense={() => setIsAddOpen(true)}
+        />
+      ) : activePage === "Saldi" ? (
+        <SaldiPage
+          apartment={apartment}
+          members={members}
+          expenses={expenses}
+          currentUserId={session.user.id}
         />
       ) : activePage === "Casa" ? (
         <HousePage
@@ -856,6 +866,204 @@ function AddExpenseSheet({
         </form>
       </div>
     </div>
+  );
+}
+
+type MemberBalance = {
+  member: Member;
+  paid: number;
+  share: number;
+  balance: number;
+};
+
+function computePerMemberBalances(
+  members: Member[],
+  expenses: Expense[],
+): MemberBalance[] {
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return members.map((member) => {
+    let paid = 0;
+    let share = 0;
+    for (const expense of expenses) {
+      if (expense.paid_by === member.user_id) paid += expense.amount;
+      for (const split of expense.expense_splits) {
+        if (split.user_id === member.user_id) share += split.share_amount;
+      }
+    }
+    paid = round(paid);
+    share = round(share);
+    return { member, paid, share, balance: round(paid - share) };
+  });
+}
+
+type Settlement = { from: Member; to: Member; amount: number };
+
+function computeSettlements(balances: MemberBalance[]): Settlement[] {
+  const round = (n: number) => Math.round(n * 100) / 100;
+  // Work on copies so we can mutate.
+  const creditors = balances
+    .filter((b) => b.balance > 0.005)
+    .map((b) => ({ member: b.member, amount: b.balance }))
+    .sort((a, b) => b.amount - a.amount);
+  const debtors = balances
+    .filter((b) => b.balance < -0.005)
+    .map((b) => ({ member: b.member, amount: -b.balance }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const settlements: Settlement[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    const debt = debtors[i];
+    const credit = creditors[j];
+    const transfer = round(Math.min(debt.amount, credit.amount));
+    if (transfer > 0) {
+      settlements.push({
+        from: debt.member,
+        to: credit.member,
+        amount: transfer,
+      });
+    }
+    debt.amount = round(debt.amount - transfer);
+    credit.amount = round(credit.amount - transfer);
+    if (debt.amount <= 0.005) i++;
+    if (credit.amount <= 0.005) j++;
+  }
+  return settlements;
+}
+
+function SaldiPage({
+  apartment,
+  members,
+  expenses,
+  currentUserId,
+}: {
+  apartment: Apartment;
+  members: Member[];
+  expenses: Expense[];
+  currentUserId: string;
+}) {
+  const balances = useMemo(
+    () => computePerMemberBalances(members, expenses),
+    [members, expenses],
+  );
+  const settlements = useMemo(() => computeSettlements(balances), [balances]);
+
+  const hasData = expenses.length > 0 && members.length > 0;
+
+  return (
+    <section className="layout layout-single" aria-label="Saldi del mese">
+      <div>
+        <div className="panel">
+          <div className="month">{apartment.name} - saldi del mese</div>
+          <h1>Saldi del mese</h1>
+          <p className="lead">
+            Vedi quanto ha pagato e quanto deve ogni coinquilino, e come pareggiare i
+            conti con il minor numero di passaggi.
+          </p>
+
+          {!hasData ? (
+            <div className="empty-state" style={{ marginTop: 20 }}>
+              <strong>Saldi non disponibili</strong>
+              <p>
+                Aggiungi almeno una spesa nel mese per vedere i saldi e le proposte
+                di pareggio.
+              </p>
+            </div>
+          ) : (
+            <>
+              <section className="house-block" aria-label="Saldi delle persone">
+                <h2>Saldi del mese</h2>
+                <div className="balance-grid">
+                  {balances.map((row) => (
+                    <BalanceCard
+                      apartment={apartment}
+                      isMe={row.member.user_id === currentUserId}
+                      key={row.member.user_id}
+                      row={row}
+                    />
+                  ))}
+                </div>
+              </section>
+
+              <section className="house-block" aria-label="Come pareggiare">
+                <h2>Come pareggiare</h2>
+                {settlements.length === 0 ? (
+                  <p className="form-message success">
+                    Tutti pari! Niente da pareggiare in questo mese.
+                  </p>
+                ) : (
+                  <ul className="house-list">
+                    {settlements.map((s, index) => (
+                      <li className="house-row" key={index}>
+                        <div className="settle-row">
+                          <span>
+                            <strong>{memberShortName(s.from)}</strong>{" "}
+                            <span className="muted">deve</span>{" "}
+                            <strong className="settle-amount">
+                              {formatMoney(s.amount, apartment.currency)}
+                            </strong>{" "}
+                            <span className="muted">a</span>{" "}
+                            <strong>{memberShortName(s.to)}</strong>
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="form-message" style={{ marginTop: 14 }}>
+                  I trasferimenti effettivi (contanti, bonifici, ecc.) vanno
+                  registrati a parte nei rimborsi - li aggiungeremo come prossima
+                  funzione.
+                </p>
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function BalanceCard({
+  apartment,
+  isMe,
+  row,
+}: {
+  apartment: Apartment;
+  isMe: boolean;
+  row: MemberBalance;
+}) {
+  const balanceTone =
+    row.balance > 0.005 ? "good" : row.balance < -0.005 ? "warn" : "neutral";
+  const sign = row.balance > 0 ? "+" : row.balance < 0 ? "" : "";
+  return (
+    <article className="balance-card">
+      <div className="balance-name">
+        <strong>{memberShortName(row.member)}</strong>
+        {isMe ? <span className="role-badge">Tu</span> : null}
+        {row.member.role === "responsible" ? (
+          <span className="role-badge">Responsabile</span>
+        ) : null}
+      </div>
+      <dl className="balance-rows">
+        <div>
+          <dt>Pagato</dt>
+          <dd>{formatMoney(row.paid, apartment.currency)}</dd>
+        </div>
+        <div>
+          <dt>Quota</dt>
+          <dd>{formatMoney(row.share, apartment.currency)}</dd>
+        </div>
+        <div>
+          <dt>Saldo</dt>
+          <dd className={`value ${balanceTone}`}>
+            {sign}
+            {formatMoney(row.balance, apartment.currency)}
+          </dd>
+        </div>
+      </dl>
+    </article>
   );
 }
 

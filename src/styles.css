@@ -692,3 +692,71 @@ h1 {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* Saldi page */
+.balance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.balance-card {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 18px;
+  padding: 16px 18px;
+  display: grid;
+  gap: 12px;
+}
+
+.balance-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.balance-rows {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.balance-rows > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.balance-rows dt {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.balance-rows dd {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 15px;
+}
+
+.balance-rows .value {
+  font-size: 18px;
+  margin-top: 0;
+}
+
+.settle-row {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.settle-amount {
+  color: var(--deep);
+}
+
+.muted {
+  color: var(--muted);
+}
