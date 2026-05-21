@@ -161,3 +161,5 @@ A persistent, growing list. The agent adds a row every time a slice touches sens
 - 2026-05-21 - approved dark mode, tab bar, and multi-page visual direction.
 - 2026-05-21 - first confirmed specification.
 - 2026-05-21 - added invitation-by-link flow with email-match check on accept.
+- 2026-05-21 - added expense, reimbursement, balances and settle-up suggestions.
+- 2026-05-21 - added edit/delete, custom split and receipt photo upload (private storage).
