@@ -100,10 +100,15 @@ function formatExpenseDate(iso: string): string {
 
 const currencyOptions = ["CHF", "EUR", "USD", "GBP"] as const;
 const PENDING_INVITE_KEY = "splitcasa.pending_invite";
+const MIN_PASSWORD_LENGTH = 10;
+const PUBLIC_SITE_URL =
+  (import.meta.env.VITE_PUBLIC_SITE_URL as string | undefined)?.trim() ||
+  (typeof window !== "undefined" ? window.location.origin : "");
 
 function buildInviteLink(token: string): string {
-  if (typeof window === "undefined") return "";
-  const url = new URL(window.location.origin);
+  const base = PUBLIC_SITE_URL || (typeof window !== "undefined" ? window.location.origin : "");
+  if (!base) return "";
+  const url = new URL(base);
   url.searchParams.set("invite", token);
   return url.toString();
 }
@@ -140,16 +145,29 @@ export function App() {
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
   // Capture ?invite= from URL on first mount, persist until we can use it.
+  // Use sessionStorage so the token does not survive after the browser is closed
+  // or shared with someone else on the same machine.
   useEffect(() => {
     const fromUrl = readInviteFromUrl();
     if (fromUrl) {
-      localStorage.setItem(PENDING_INVITE_KEY, fromUrl);
+      sessionStorage.setItem(PENDING_INVITE_KEY, fromUrl);
+      // Clean up any leftover token from older versions that used localStorage.
+      localStorage.removeItem(PENDING_INVITE_KEY);
       setPendingInviteToken(fromUrl);
       return;
     }
-    const stored = localStorage.getItem(PENDING_INVITE_KEY);
+    const stored = sessionStorage.getItem(PENDING_INVITE_KEY);
     if (stored) {
       setPendingInviteToken(stored);
+    } else {
+      // Migration helper: pick up a token that older builds left in localStorage,
+      // then clear it.
+      const legacy = localStorage.getItem(PENDING_INVITE_KEY);
+      if (legacy) {
+        sessionStorage.setItem(PENDING_INVITE_KEY, legacy);
+        localStorage.removeItem(PENDING_INVITE_KEY);
+        setPendingInviteToken(legacy);
+      }
     }
   }, []);
 
@@ -224,7 +242,7 @@ export function App() {
 
       if (cancelled) return;
 
-      localStorage.removeItem(PENDING_INVITE_KEY);
+      sessionStorage.removeItem(PENDING_INVITE_KEY);
       setPendingInviteToken(null);
 
       if (error) {
@@ -2210,6 +2228,7 @@ function InviteForm({
           Email del coinquilino
           <input
             inputMode="email"
+            maxLength={254}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="nome@email.com"
             type="email"
@@ -2441,7 +2460,6 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [invitePreview, setInvitePreview] = useState<{
     apartmentName: string;
-    email: string;
   } | null>(null);
 
   const title = pendingInviteToken
@@ -2475,9 +2493,8 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
       if (cancelled) return;
       if (rpcError) return;
       const row = Array.isArray(data) ? data[0] : data;
-      if (row?.status === "pending") {
-        setInvitePreview({ apartmentName: row.apartment_name, email: row.email });
-        setEmail(row.email);
+      if (row?.status === "pending" && !row.is_expired) {
+        setInvitePreview({ apartmentName: row.apartment_name });
       }
     })();
     return () => {
@@ -2504,7 +2521,7 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
       setIsSubmitting(true);
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(
         email.trim(),
-        { redirectTo: window.location.origin },
+        { redirectTo: PUBLIC_SITE_URL },
       );
       setIsSubmitting(false);
 
@@ -2524,8 +2541,8 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
       return;
     }
 
-    if (password.length < 6) {
-      setError("La password deve avere almeno 6 caratteri.");
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(`La password deve avere almeno ${MIN_PASSWORD_LENGTH} caratteri.`);
       return;
     }
 
@@ -2537,8 +2554,8 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
     setIsSubmitting(true);
 
     const redirectUrl = pendingInviteToken
-      ? `${window.location.origin}?invite=${pendingInviteToken}`
-      : window.location.origin;
+      ? `${PUBLIC_SITE_URL}?invite=${pendingInviteToken}`
+      : PUBLIC_SITE_URL;
 
     const result =
       mode === "signin"
@@ -2581,7 +2598,7 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
           <h1 id="auth-title">{title}</h1>
           <p className="lead">
             {invitePreview
-              ? `${invitePreview.apartmentName} ti aspetta. Accedi o crea il tuo account per entrare.`
+              ? `${invitePreview.apartmentName} ti aspetta. Accedi o crea il tuo account con l'email a cui era stato inviato il link, per entrare.`
               : "Entra con email e password. Dopo l'accesso arriverai alla dashboard del mese."}
           </p>
         </div>
@@ -2624,7 +2641,7 @@ function AuthPage({ pendingInviteToken }: { pendingInviteToken: string | null })
               <input
                 autoComplete={mode === "signin" ? "current-password" : "new-password"}
                 onChange={(event) => setPassword(event.target.value)}
-                placeholder="Almeno 6 caratteri"
+                placeholder={`Almeno ${MIN_PASSWORD_LENGTH} caratteri`}
                 type="password"
                 value={password}
               />
@@ -2693,8 +2710,8 @@ function ResetPasswordPage({ onDone }: { onDone: () => void }) {
       return;
     }
 
-    if (password.length < 6) {
-      setError("La password deve avere almeno 6 caratteri.");
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(`La password deve avere almeno ${MIN_PASSWORD_LENGTH} caratteri.`);
       return;
     }
 
@@ -2739,7 +2756,7 @@ function ResetPasswordPage({ onDone }: { onDone: () => void }) {
               autoComplete="new-password"
               autoFocus
               onChange={(event) => setPassword(event.target.value)}
-              placeholder="Almeno 6 caratteri"
+              placeholder={`Almeno ${MIN_PASSWORD_LENGTH} caratteri`}
               type="password"
               value={password}
             />
@@ -2793,8 +2810,8 @@ function toFriendlyAuthError(message: string) {
 function friendlyInviteError(message: string) {
   const lower = message.toLowerCase();
   if (lower.includes("house is full")) return "La casa e gia al massimo di 4 persone.";
-  if (lower.includes("already in the house"))
-    return "Questa persona e gia in casa.";
+  if (lower.includes("this email cannot be invited right now"))
+    return "Non posso invitare questa persona ora. Potrebbe essere gia in casa o gia invitata.";
   if (lower.includes("invalid email")) return "L'email non sembra valida.";
   if (lower.includes("only the house responsible"))
     return "Solo il responsabile della casa puo invitare.";
@@ -2802,9 +2819,15 @@ function friendlyInviteError(message: string) {
     return "Questo invito e gia stato usato da un'altra persona.";
   if (lower.includes("invitation canceled"))
     return "Questo invito e stato annullato.";
+  if (lower.includes("invitation expired"))
+    return "Questo invito e scaduto. Chiedine uno nuovo al responsabile.";
   if (lower.includes("invitation not found"))
     return "Questo link non e piu valido.";
   if (lower.includes("this invitation is for"))
     return "Questo invito non e per questo account. Apri il link con l'email a cui era stato inviato.";
+  if (lower.includes("you are already in another apartment"))
+    return "Sei gia in un'altra casa. Esci da quella prima di entrare qui.";
+  if (lower.includes("too many invitations recently"))
+    return "Hai creato troppi inviti di recente. Riprova tra qualche ora.";
   return message || "Qualcosa non ha funzionato. Riprova.";
 }

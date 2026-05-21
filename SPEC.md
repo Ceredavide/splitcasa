@@ -163,3 +163,4 @@ A persistent, growing list. The agent adds a row every time a slice touches sens
 - 2026-05-21 - added invitation-by-link flow with email-match check on accept.
 - 2026-05-21 - added expense, reimbursement, balances and settle-up suggestions.
 - 2026-05-21 - added edit/delete, custom split and receipt photo upload (private storage).
+- 2026-05-21 - first internal security review pass: hardened invitation flow (no email leak, 7-day expiration, race-safe accept, rate limit, generic enumeration message), tightened password rules (min 10, leaked-password protection still requires dashboard toggle), moved invite token to sessionStorage, scoped email redirects via VITE_PUBLIC_SITE_URL, capped invitation email length.
